@@ -103,6 +103,49 @@ theorem meanGenotypicVal_hardyWeinberg (p : AlleleFreq b.locus) (m a d : ℝ) :
     _ = m + a * (p.freq b.alleleA - p.freq b.allelea) +
           2 * p.freq b.alleleA * p.freq b.allelea * d := by rw [hpq]; ring
 
+/-- Finite allele-frequency change under Hardy–Weinberg and dominance: changing `p` to `p'` with
+    `Δp = p'(A) - p(A)` shifts the mean genotypic value by `2 α(p) Δp - 2 d (Δp)²`. Thus under
+    dominance (`d ≠ 0`), even random mating leaves a `-2 d (Δp)²` non-linear shift beyond the
+    parental average-effect prediction `2 α Δp`. -/
+theorem meanGenotypicVal_hardyWeinberg_diff (p p' : AlleleFreq b.locus) (m a d : ℝ) :
+    let Δp := p'.freq b.alleleA - p.freq b.alleleA
+    (∑ g, b.genotypicVal m a d g * hardyWeinberg p' g) -
+      (∑ g, b.genotypicVal m a d g * hardyWeinberg p g) =
+      2 * b.averageEffect p a d * Δp - 2 * d * Δp ^ 2 := by
+  intro Δp
+  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith [b.freq_add_eq_one p]
+  have hq' : p'.freq b.allelea = 1 - p'.freq b.alleleA := by linarith [b.freq_add_eq_one p']
+  rw [b.meanGenotypicVal_hardyWeinberg p', b.meanGenotypicVal_hardyWeinberg p]
+  simp only [averageEffect, Δp, hq, hq']
+  ring
+
+/-- Mean genotypic value at a biallelic locus with Wright's inbreeding coefficient `F`:
+    `P_F(AA) = p² + pqF`, `P_F(Aa) = 2pq(1 - F)`, `P_F(aa) = q² + pqF`, giving
+    `M_F = m + a(p - q) + 2pqd(1 - F)` (Falconer & Mackay 1996, ch. 14). -/
+noncomputable def meanGenotypicValInbred (p : AlleleFreq b.locus) (m a d F : ℝ) : ℝ :=
+  (p.freq b.alleleA ^ 2 + p.freq b.alleleA * p.freq b.allelea * F) * (m + a) +
+    (2 * p.freq b.alleleA * p.freq b.allelea * (1 - F)) * (m + d) +
+    (p.freq b.allelea ^ 2 + p.freq b.alleleA * p.freq b.allelea * F) * (m - a)
+
+theorem meanGenotypicValInbred_eq (p : AlleleFreq b.locus) (m a d F : ℝ) :
+    b.meanGenotypicValInbred p m a d F =
+      m + a * (p.freq b.alleleA - p.freq b.allelea) +
+        2 * p.freq b.alleleA * p.freq b.allelea * d * (1 - F) := by
+  have hpq := b.freq_add_eq_one p
+  unfold meanGenotypicValInbred
+  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith
+  rw [hq]
+  ring
+
+/-- Inbreeding depression shift (Falconer & Mackay 1996, ch. 14): changing Wright's inbreeding
+    coefficient from `F₁` to `F₂` at fixed allele frequency `p` shifts the mean genotypic value
+    by `-2 p q (F₂ - F₁) d`. -/
+theorem meanGenotypicValInbred_diff (p : AlleleFreq b.locus) (m a d F₁ F₂ : ℝ) :
+    b.meanGenotypicValInbred p m a d F₂ - b.meanGenotypicValInbred p m a d F₁ =
+      -2 * p.freq b.alleleA * p.freq b.allelea * (F₂ - F₁) * d := by
+  rw [b.meanGenotypicValInbred_eq, b.meanGenotypicValInbred_eq]
+  ring
+
 /-- Mean dosage of `A` under Hardy–Weinberg is `2p`. -/
 theorem meanDosage_hardyWeinberg (p : AlleleFreq b.locus) :
     ∑ g, (DiploidGenotype.dose b.alleleA g : ℝ) * hardyWeinberg p g = 2 * p.freq b.alleleA := by

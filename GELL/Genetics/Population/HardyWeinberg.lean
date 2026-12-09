@@ -385,6 +385,51 @@ theorem sum_heterozygous (p : AlleleFreq l) :
   unfold expectedHeterozygosity
   linarith
 
+/-- Under two-sex autosomal random mating, `F₁` homozygotes account for `∑ p_m(a) p_f(a)`. -/
+theorem sum_homozygous_twoSexZygotes (pm pf : AlleleFreq l) :
+    ∑ g with DiploidGenotype.IsHomozygous g, twoSexZygotes pm pf g =
+      ∑ a, pm.freq a * pf.freq a := by
+  rw [Finset.sum_filter]
+  have hind : ∀ g : DiploidGenotype l,
+      (if DiploidGenotype.IsHomozygous g then twoSexZygotes pm pf g else 0) =
+        (if DiploidGenotype.IsHomozygous g then (1 : ℝ) else 0) * twoSexZygotes pm pf g :=
+    fun _ => by split <;> ring
+  simp_rw [hind, sum_mul_twoSexZygotes pm pf, Fintype.sum_prod_type, DiploidGenotype.isHomozygous_iff,
+    ite_mul, one_mul, zero_mul]
+  refine Finset.sum_congr rfl fun x _ => ?_
+  simp_rw [@eq_comm _ x, Fintype.sum_ite_eq' x (fun y => pm.freq x * pf.freq y)]
+
+/-- Robertson's (1965) `F₁` heterozygote excess under unequal male and female allele frequencies:
+    observed `F₁` heterozygosity exceeds Hardy–Weinberg `H_E` at the midpoint `(p_m + p_f) / 2` by
+    `(1/4) ∑ (p_m(a) - p_f(a))²` (exact dual of the Wahlund heterozygote deficit). -/
+theorem twoSexZygotes_heterozygote_excess (pm pf : AlleleFreq l) :
+    observedHeterozygosityDist (twoSexZygotes pm pf) =
+      expectedHeterozygosity (AlleleFreq.midpoint pm pf) +
+        (1 / 4) * ∑ a, (pm.freq a - pf.freq a) ^ 2 := by
+  have hsplit : (∑ g with DiploidGenotype.IsHomozygous g, twoSexZygotes pm pf g)
+      + (∑ g with DiploidGenotype.IsHeterozygous g, twoSexZygotes pm pf g) =
+        ∑ g, twoSexZygotes pm pf g :=
+    Finset.sum_filter_add_sum_filter_not _ _ _
+  rw [sum_homozygous_twoSexZygotes, twoSexZygotes_sum_eq_one] at hsplit
+  have hdiff : ∑ a, ((AlleleFreq.midpoint pm pf).freq a ^ 2 - pm.freq a * pf.freq a) =
+      (1 / 4) * ∑ a, (pm.freq a - pf.freq a) ^ 2 := by
+    rw [Finset.mul_sum]
+    refine Finset.sum_congr rfl fun a _ => ?_
+    simp only [AlleleFreq.midpoint]
+    ring
+  rw [Finset.sum_sub_distrib] at hdiff
+  unfold observedHeterozygosityDist expectedHeterozygosity
+  linarith
+
+/-- Two-sex autosomal `F₁` observed heterozygosity is never below midpoint Hardy–Weinberg `H_E`. -/
+theorem expectedHeterozygosity_le_twoSexZygotes (pm pf : AlleleFreq l) :
+    expectedHeterozygosity (AlleleFreq.midpoint pm pf) ≤
+      observedHeterozygosityDist (twoSexZygotes pm pf) := by
+  rw [twoSexZygotes_heterozygote_excess]
+  have hnn : 0 ≤ (1 / 4 : ℝ) * ∑ a, (pm.freq a - pf.freq a) ^ 2 :=
+    mul_nonneg (by positivity) (Finset.sum_nonneg fun _ _ => sq_nonneg _)
+  linarith
+
 /-- Wright's inbreeding coefficient `F_IS = 1 - H_O / H_E` at a single polymorphic locus
     (`0 < H_E`). Note: at a monomorphic locus (`H_E = 0`), Lean's `0 / 0 = 0` convention yields
     the junk value `1 - 0 = 1`; across multiple loci, use `multiLocusFIS`. -/

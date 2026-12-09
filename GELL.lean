@@ -7,6 +7,7 @@ public import GELL.Genetics.Population.AlleleFreq
 public import GELL.Genetics.Population.GeneDiversity
 public import GELL.Genetics.Population.GeneSelection
 public import GELL.Genetics.Population.HardyWeinberg
+public import GELL.Genetics.Population.LinkageDisequilibrium
 public import GELL.Genetics.Quantitative.BreedersEquation
 public import GELL.Genetics.Quantitative.BreedingValue
 public import GELL.Genetics.Quantitative.Fisher
