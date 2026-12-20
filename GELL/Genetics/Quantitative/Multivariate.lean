@@ -218,6 +218,225 @@ theorem selection_dot_response_nonneg (g : ι → D → ℝ) (β : D → ℝ) :
 
 end General
 
+/-! ## The structure of `P` and `G`, and selection on any set of traits -/
+
+section Structure
+
+variable {ι D : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+  [Fintype D]
+
+omit [Nonempty ι] [Fintype D] in
+/-- The trait variances lie on the diagonal of `P`. -/
+theorem phenotypicMatrix_diag (z : ι → D → ℝ) (d : D) :
+    phenotypicMatrix z d d = Var[fun i => z i d] :=
+  Cov_self _
+
+omit [Nonempty ι] [DiscreteMeasurableSpace ι] [Fintype D] in
+theorem geneticMatrix_isSymm (g : ι → D → ℝ) : (geneticMatrix g).IsSymm :=
+  covMatrix_transpose g g
+
+omit [Nonempty ι] [Fintype D] in
+theorem covMatrix_add_left (x x' y : ι → D → ℝ) :
+    covMatrix (x + x') y = covMatrix x y + covMatrix x' y := by
+  ext d₁ d₂
+  exact Cov_add_left' _ _ _
+
+omit [Nonempty ι] [Fintype D] in
+theorem covMatrix_add_right (x y y' : ι → D → ℝ) :
+    covMatrix x (y + y') = covMatrix x y + covMatrix x y' := by
+  ext d₁ d₂
+  exact Cov_add_right' _ _ _
+
+omit [Nonempty ι] [Fintype D] in
+/-- For phenotypes `z = g + e`, `P = G + E + C + Cᵀ`, where `E = Cov[e, e]` is the environmental
+    matrix and `C = Cov[g, e]` the genotype–environment covariance matrix. -/
+theorem phenotypicMatrix_add (g e : ι → D → ℝ) :
+    phenotypicMatrix (g + e) =
+      geneticMatrix g + covMatrix e e + covMatrix g e + (covMatrix g e)ᵀ := by
+  simp only [phenotypicMatrix, geneticMatrix, covMatrix_add_left, covMatrix_add_right,
+    covMatrix_transpose]
+  abel
+
+omit [Nonempty ι] [Fintype D] in
+/-- Without genotype–environment covariance, `P = G + E`. -/
+theorem phenotypicMatrix_add_of_uncorrelated (g e : ι → D → ℝ)
+    (h : ∀ d₁ d₂, Cov[fun i => g i d₁, fun i => e i d₂] = 0) :
+    phenotypicMatrix (g + e) = geneticMatrix g + covMatrix e e := by
+  have hC : covMatrix g e = 0 := by
+    ext d₁ d₂
+    exact h d₁ d₂
+  rw [phenotypicMatrix_add, hC, transpose_zero, add_zero, add_zero]
+
+omit [Nonempty ι] in
+/-- `G ≤ P` in the Loewner order: when `z = g + e` with no genotype–environment covariance, no
+    composite trait `∑ v_d z_d` has more additive genetic variance than phenotypic variance. -/
+theorem geneticMatrix_quadForm_le (g e : ι → D → ℝ)
+    (h : ∀ d₁ d₂, Cov[fun i => g i d₁, fun i => e i d₂] = 0) (v : D → ℝ) :
+    dotProduct v ((geneticMatrix g).mulVec v) ≤
+      dotProduct v ((phenotypicMatrix (g + e)).mulVec v) := by
+  rw [phenotypicMatrix_add_of_uncorrelated g e h, add_mulVec, dotProduct_add]
+  have hE := phenotypicMatrix_posSemidef e v
+  simp only [phenotypicMatrix] at hE
+  linarith
+
+omit [Nonempty ι] in
+/-- The mean of a composite trait `∑ v_d z_d` is the same combination of the trait means. -/
+theorem 𝔼_linearCombination (v : D → ℝ) (z : ι → D → ℝ) :
+    𝔼[fun i => ∑ d, v d * z i d] = ∑ d, v d * meanVec z d := by
+  rw [𝔼_finsetSum]
+  exact Finset.sum_congr rfl fun d _ => 𝔼_const_mul _ _
+
+omit [Nonempty ι] [Fintype D] in
+theorem meanVec_add (x y : ι → D → ℝ) : meanVec (fun i => x i + y i) = meanVec x + meanVec y := by
+  funext d
+  simp only [meanVec, Pi.add_apply]
+  exact 𝔼_add' (fun i => x i d) (fun i => y i d)
+
+omit [Nonempty ι] [Fintype D] in
+theorem meanVec_sub (x y : ι → D → ℝ) : meanVec (fun i => x i - y i) = meanVec x - meanVec y := by
+  funext d
+  simp only [meanVec, Pi.sub_apply]
+  exact 𝔼_sub' (fun i => x i d) (fun i => y i d)
+
+omit [DiscreteMeasurableSpace ι] [Fintype D] in
+theorem meanVec_const (v : D → ℝ) : meanVec (fun _ : ι => v) = v := by
+  funext d
+  exact 𝔼_const (v d)
+
+omit [Nonempty ι] [Fintype D] in
+/-- The mean of linearly transformed traits is the transformed mean: `mean(M a) = M ā`. -/
+theorem meanVec_mulVec {K : Type*} [Fintype K] (M : Matrix D K ℝ) (a : ι → K → ℝ) :
+    meanVec (fun i => M.mulVec (a i)) = M.mulVec (meanVec a) := by
+  funext d
+  exact 𝔼_linearCombination (M d) a
+
+/-- The mean weighted squared distance between the trait vectors and a target `θ` is that of the
+    mean trait vector plus the weighted trait variances:
+    `𝔼[∑ c_d (z_d - θ_d)²] = ∑ c_d (z̄_d - θ_d)² + ∑ c_d P_dd`. -/
+theorem 𝔼_weightedSqDist (c θ : D → ℝ) (z : ι → D → ℝ) :
+    𝔼[fun i => ∑ d, c d * (z i d - θ d) ^ 2] =
+      ∑ d, c d * (meanVec z d - θ d) ^ 2 + ∑ d, c d * phenotypicMatrix z d d := by
+  rw [𝔼_finsetSum, ← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  rw [𝔼_const_mul, 𝔼_sq_sub_const, phenotypicMatrix_diag, meanVec]
+  ring
+
+/-- The total phenotypic variance, `tr P`, is the mean squared distance of the trait vectors to
+    their mean. -/
+theorem trace_phenotypicMatrix (z : ι → D → ℝ) :
+    trace (phenotypicMatrix z) = 𝔼[fun i => ∑ d, (z i d - meanVec z d) ^ 2] := by
+  have h := 𝔼_weightedSqDist (fun _ => 1) (meanVec z) z
+  simp only [one_mul, sub_self, ne_eq, OfNat.ofNat_ne_zero, not_false_eq_true, zero_pow,
+    Finset.sum_const_zero, zero_add] at h
+  rw [h]
+  rfl
+
+/-- Cross-covariances of linearly transformed traits: `Cov[M x + c, N y + c'] = M Cov[x, y] Nᵀ`.
+    Changing the measurement of the traits (units, or new composite traits) changes `P` and `G`
+    to `M P Mᵀ` and `M G Mᵀ`. -/
+theorem covMatrix_linear {D' : Type*} (M N : Matrix D' D ℝ) (c c' : D' → ℝ) (x y : ι → D → ℝ) :
+    covMatrix (fun i => M.mulVec (x i) + c) (fun i => N.mulVec (y i) + c') =
+      M * covMatrix x y * Nᵀ := by
+  ext a b
+  have hl : (fun i => (M.mulVec (x i) + c) a) = fun i => (∑ k, M a k * x i k) + c a := by
+    funext i
+    rfl
+  have hr : (fun i => (N.mulVec (y i) + c') b) = fun i => (∑ l, N b l * y i l) + c' b := by
+    funext i
+    rfl
+  change Cov[fun i => (M.mulVec (x i) + c) a, fun i => (N.mulVec (y i) + c') b] = _
+  rw [hl, hr, Cov_add_left', Cov_const_left, add_zero, Cov_add_right', Cov_const_right, add_zero,
+    Cov_linearCombination, Matrix.mul_apply]
+  refine Finset.sum_congr rfl fun l _ => ?_
+  rw [Cov_comm, Cov_linearCombination, Matrix.mul_apply, transpose_apply, Finset.mul_sum,
+    Finset.sum_mul]
+  refine Finset.sum_congr rfl fun k _ => ?_
+  simp only [covMatrix]
+  rw [Cov_comm (fun i => y i l)]
+  ring
+
+/-- `P` of linearly transformed traits: `P(M z + c) = M P Mᵀ`. -/
+theorem phenotypicMatrix_linear {D' : Type*} (M : Matrix D' D ℝ) (c : D' → ℝ)
+    (z : ι → D → ℝ) :
+    phenotypicMatrix (fun i => M.mulVec (z i) + c) = M * phenotypicMatrix z * Mᵀ :=
+  covMatrix_linear M M c c z z
+
+omit [Nonempty ι] [DiscreteMeasurableSpace ι] [Fintype D] in
+/-- Selection depends on relative fitness only: multiplying every fitness by the same `k ≠ 0`
+    leaves the selection differential unchanged. -/
+theorem selectionDifferential_const_mul {k : ℝ} (hk : k ≠ 0) (w φ : ι → ℝ) :
+    selectionDifferential (fun i => k * w i) φ = selectionDifferential w φ := by
+  unfold selectionDifferential
+  rw [𝔼_const_mul, Cov_const_mul_left]
+  rcases eq_or_ne 𝔼[w] 0 with h | h
+  · simp [h]
+  · field_simp
+
+omit [Nonempty ι] [DiscreteMeasurableSpace ι] [Fintype D] in
+theorem selectionDifferentialVec_const_mul {k : ℝ} (hk : k ≠ 0) (w : ι → ℝ) (z : ι → D → ℝ) :
+    selectionDifferentialVec (fun i => k * w i) z = selectionDifferentialVec w z :=
+  funext fun _ => selectionDifferential_const_mul hk w _
+
+omit [Nonempty ι] in
+/-- Selection on a composite trait `∑ v_d z_d` is the same combination of the selection
+    differentials: `S(vᵀ z) = vᵀ S`. -/
+theorem selectionDifferential_linearCombination (w : ι → ℝ) (v : D → ℝ) (z : ι → D → ℝ) :
+    selectionDifferential w (fun i => ∑ d, v d * z i d) =
+      dotProduct v (selectionDifferentialVec w z) := by
+  simp only [selectionDifferential, Cov_linearCombination, Finset.mul_sum, dotProduct,
+    selectionDifferentialVec]
+  exact Finset.sum_congr rfl fun d _ => by ring
+
+/-- Selection differentials transform with the traits: `S(M z + c) = M S(z)`. -/
+theorem selectionDifferentialVec_linear {D' : Type*} (M : Matrix D' D ℝ) (c : D' → ℝ)
+    (w : ι → ℝ) (z : ι → D → ℝ) :
+    selectionDifferentialVec w (fun i => M.mulVec (z i) + c) =
+      M.mulVec (selectionDifferentialVec w z) := by
+  funext a
+  have h : (fun i => (M.mulVec (z i) + c) a) = fun i => (∑ d, M a d * z i d) + c a := by
+    funext i
+    rfl
+  simp only [selectionDifferentialVec, selectionDifferential, h, Cov_add_right', Cov_const_right,
+    add_zero]
+  have := selectionDifferential_linearCombination w (fun d => M a d) z
+  simp only [selectionDifferential] at this
+  rw [this]
+  rfl
+
+variable [DecidableEq D]
+
+/-- The selection gradient `β = P⁻¹ S` (Lande & Arnold 1983): direct selection on each trait,
+    with selection on the correlated traits removed. -/
+noncomputable def selectionGradient (w : ι → ℝ) (z : ι → D → ℝ) : D → ℝ :=
+  (phenotypicMatrix z)⁻¹.mulVec (selectionDifferentialVec w z)
+
+omit [Nonempty ι] [DiscreteMeasurableSpace ι] in
+/-- When `P` is invertible, the selection gradient solves `P β = S`... -/
+theorem phenotypicMatrix_mulVec_selectionGradient (w : ι → ℝ) (z : ι → D → ℝ)
+    (h : IsUnit (phenotypicMatrix z).det) :
+    (phenotypicMatrix z).mulVec (selectionGradient w z) = selectionDifferentialVec w z := by
+  rw [selectionGradient, mulVec_mulVec, mul_nonsing_inv _ h, one_mulVec]
+
+omit [Nonempty ι] [DiscreteMeasurableSpace ι] in
+/-- ...and it is the only solution. -/
+theorem eq_selectionGradient (w : ι → ℝ) (z : ι → D → ℝ) (h : IsUnit (phenotypicMatrix z).det)
+    {β : D → ℝ} (hβ : (phenotypicMatrix z).mulVec β = selectionDifferentialVec w z) :
+    β = selectionGradient w z := by
+  rw [selectionGradient, ← hβ, mulVec_mulVec, nonsing_inv_mul _ h, one_mulVec]
+
+omit [Nonempty ι] in
+/-- Lande & Arnold's response `Δz̄ = G P⁻¹ S`, with the gradient computed from `P` and `S`. -/
+theorem lande_arnold_response_selectionGradient (w : ι → ℝ) (z g : ι → D → ℝ)
+    (B : Matrix D D ℝ) (hP : IsUnit (phenotypicMatrix z).det)
+    (hBP : B * phenotypicMatrix z = geneticMatrix g)
+    (hres : ∀ d, Cov[w, fun i => g i d - ∑ k, B d k * z i k] = 0) (d : D) :
+    (1 / 𝔼[w]) * Cov[w, fun i => g i d] =
+      ((geneticMatrix g).mulVec (selectionGradient w z)) d :=
+  lande_arnold_nonlinear_response w _ z g B (phenotypicMatrix_mulVec_selectionGradient w z hP)
+    hBP hres d
+
+end Structure
+
 /-! ## Genetic trade-off example -/
 
 /-- Allelic dosage (`2, 2, 0, 0`) at a single pleiotropic locus (two `AA` and two `aa`
