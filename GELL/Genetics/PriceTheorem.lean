@@ -10,8 +10,7 @@ public import Mathlib.Tactic.Ring
 public import Mathlib.Tactic.FieldSimp
 public import GELL.Mathematics.PopStatistics
 public import GELL.Mathematics.Frequencies
-public import GELL.Genetics.Quantitative.SelectionDifferential
-public import GELL.TraitTable
+public import GELL.Genetics.SelectionDifferential
 
 @[expose] public section
 
@@ -19,21 +18,24 @@ public import GELL.TraitTable
 # The Price theorem
 
 Discrete-time and continuous-time derivations of the Price equation (Price 1970, 1972), following
-Rice (2004, ch. 6), with `TraitTable` helpers.
+Rice (2004, ch. 6). The continuous-time equation is derived for lineages of any nonnegative
+abundances (`continuousPriceTheorem_weighted_derivation`); equal abundances are the uniform case
+(`continuousPriceTheorem_derivation`).
 
 ## References
 
 * Page, K. M. & Nowak, M. A. (2002). Unifying evolutionary dynamics. *J. Theor. Biol.* 219,
   93–98.
 * Price, G. R. (1970). Selection and covariance. *Nature* 227, 520–521.
-* Price, G. R. (1972). Extension of covariance selection mathematics. *Ann. Hum. Genet.* 35, 485–490.
+* Price, G. R. (1972). Extension of covariance selection mathematics. *Ann. Hum. Genet.* 35,
+  485–490.
 * Rice, S. H. (2004). *Evolutionary Theory: Mathematical and Conceptual Foundations*. Sinauer.
 -/
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+variable {ι : Type*} [Fintype ι]
 
 /-- Transmission bias `δ` is zero. -/
-def noTransmissionBias (δ : ι → ℝ) : Prop :=
+def NoTransmissionBias (δ : ι → ℝ) : Prop :=
   δ = 0
 
 /-- Discrete-time Price theorem: `(1 / E[w]) * (Cov[w, φ] + E[wδ])` (Price 1970).
@@ -42,15 +44,13 @@ def noTransmissionBias (δ : ι → ℝ) : Prop :=
 noncomputable def priceTheorem (w φ δ : ι → ℝ) : ℝ :=
   (1 / 𝔼[w]) * (Cov[w, φ] + 𝔼[fun i => w i * δ i])
 
-omit [Nonempty ι] [DiscreteMeasurableSpace ι] in
-/-- Without transmission bias (`δ = 0`), the Price theorem reduces to the phenotypic selection
-    differential `Cov[w, φ] / E[w]`. -/
-theorem priceTheorem_zero_bias (w φ : ι → ℝ) :
-    priceTheorem w φ 0 = selectionDifferential w φ := by
-  unfold priceTheorem selectionDifferential
-  simp only [Pi.zero_apply, mul_zero, 𝔼_const_zero, add_zero]
+/-- Without transmission bias, the Price theorem reduces to the phenotypic selection differential
+    `Cov[w, φ] / E[w]`. -/
+theorem priceTheorem_of_noTransmissionBias (w φ : ι → ℝ) {δ : ι → ℝ}
+    (h : NoTransmissionBias δ) : priceTheorem w φ δ = selectionDifferential w φ := by
+  rw [show δ = 0 from h]
+  simp only [priceTheorem, selectionDifferential, Pi.zero_apply, mul_zero, 𝔼_const_zero, add_zero]
 
-omit [Nonempty ι] in
 /-- First-principles derivation of the discrete-time Price theorem over any finite population `ι`
     (Rice 2004, ch. 6). Parent `i` leaves `W i` descendants (with at least one `W i ≠ 0`, hence
     `Nonempty ι`), and descendant `j` of parent `i` has trait `φ i + δ i j`. -/
@@ -84,7 +84,7 @@ theorem priceTheorem_derivation
     · have hipos : (0 : ℝ) < (W i : ℝ) := Nat.cast_pos.mpr (Nat.pos_of_ne_zero hine)
       rw [Finset.sum_add_distrib, Finset.sum_const, nsmul_eq_mul, Finset.card_fin]
       congr 1
-      rw [𝔼_eq_sum', Fintype.card_fin, mul_div_cancel₀ _ hipos.ne']
+      rw [𝔼_eq_sum, Fintype.card_fin, mul_div_cancel₀ _ hipos.ne']
   -- `hNsum` is just saying 'total = count * mean' since it's used twice after:
   have hNsum : ∀ f : ι → ℝ, ∑ i, f i = (Fintype.card ι : ℝ) * 𝔼[f] := fun f => by
     rw [𝔼_eq_sum, mul_div_cancel₀ _ hNe]
@@ -97,7 +97,7 @@ theorem priceTheorem_derivation
 /-- `hW` cannot be dropped: without it the identity is false. With one parent, no
     descendants and trait `1`, the left side is `-1` and the right side is `0`. -/
 theorem priceTheorem_derivation_needs_hW :
-    ¬ ∀ (ι : Type) [Fintype ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+    ¬ ∀ (ι : Type) [Fintype ι]
       (W : ι → ℕ) (φ : ι → ℝ) (δ : (i : ι) → Fin (W i) → ℝ),
       (1 / ((Fintype.card ι : ℝ) * 𝔼[fun i => (W i : ℝ)])) *
           (∑ i, ∑ j : Fin (W i), (φ i + δ i j)) - 𝔼[φ] =
@@ -121,7 +121,7 @@ def continuousPriceTheoremWeighted {κ : Type*} [Fintype κ] (q : FreqDist κ)
 
 /-- Under uniform weights, the weighted continuous-time Price equation reduces to
     `continuousPriceTheorem`. -/
-theorem continuousPriceTheoremWeighted_uniform (r φ φ_dot : ι → ℝ) :
+theorem continuousPriceTheoremWeighted_uniform [Nonempty ι] (r φ φ_dot : ι → ℝ) :
     continuousPriceTheoremWeighted (FreqDist.uniform ι) r φ φ_dot =
       continuousPriceTheorem r φ φ_dot := by
   rw [continuousPriceTheoremWeighted, continuousPriceTheorem, FreqDist.cov_uniform,
@@ -134,14 +134,10 @@ theorem continuousPriceTheorem_weighted_derivation {κ : Type*} [Fintype κ]
     (hn0_nonneg : ∀ i, 0 ≤ n i 0) (hN0_pos : 0 < ∑ i, n i 0)
     (hn : ∀ i, HasDerivAt (n i) (r i * n i 0) 0)
     (hz : ∀ i, HasDerivAt (z i) (z_dot i) 0) :
-    let q : FreqDist κ := {
-      prob := fun i => n i 0 / ∑ j, n j 0
-      nonneg := fun i => div_nonneg (hn0_nonneg i) hN0_pos.le
-      total := by rw [← Finset.sum_div, div_self hN0_pos.ne']
-    }
     HasDerivAt (fun t => (∑ i, n i t * z i t) / ∑ i, n i t)
-      (continuousPriceTheoremWeighted q r (fun i => z i 0) z_dot) 0 := by
-  intro q
+      (continuousPriceTheoremWeighted
+        (FreqDist.normalize (fun i => n i 0) hn0_nonneg hN0_pos.ne') r (fun i => z i 0) z_dot)
+      0 := by
   have hden : HasDerivAt (fun t => ∑ i, n i t) (∑ i, r i * n i 0) 0 := by
     have hfn : (fun t => ∑ i, n i t) = ∑ i, n i := by funext t; simp
     rw [hfn]
@@ -156,7 +152,8 @@ theorem continuousPriceTheorem_weighted_derivation {κ : Type*} [Fintype κ]
     rw [hfn]
     exact HasDerivAt.sum hprod
   convert hnum.div hden hN0_pos.ne' using 1
-  simp only [continuousPriceTheoremWeighted, FreqDist.cov, FreqDist.expect, q]
+  simp only [continuousPriceTheoremWeighted, FreqDist.cov, FreqDist.expect,
+    FreqDist.normalize_prob]
   simp_rw [div_mul_eq_mul_div, ← Finset.sum_div]
   have h1 : (∑ i, (r i * n i 0 * z i 0 + n i 0 * z_dot i)) =
       (∑ i, n i 0 * (r i * z i 0)) + ∑ i, n i 0 * z_dot i := by
@@ -170,73 +167,42 @@ theorem continuousPriceTheorem_weighted_derivation {κ : Type*} [Fintype κ]
   ring
 
 /-- Derivative of the population mean trait at `t = 0` when each lineage starts at equal
-    abundance `n i 0 = c ≠ 0` with growth rate `r i` and trait velocity `z_dot i`
-    (uniform-abundance counterpart of `continuousPriceTheorem_weighted_derivation`, valid
-    algebraically for any `c ≠ 0`; biologically `0 < c`). -/
-theorem continuousPriceTheorem_derivation {c : ℝ} (hc : c ≠ 0)
+    abundance `n i 0 = c ≠ 0` with growth rate `r i` and trait velocity `z_dot i`: the uniform
+    case of `continuousPriceTheorem_weighted_derivation`, since the mean trait does not change
+    when every abundance is divided by `c` (valid algebraically for any `c ≠ 0`; biologically
+    `0 < c`). -/
+theorem continuousPriceTheorem_derivation [Nonempty ι] {c : ℝ} (hc : c ≠ 0)
     (n z : ι → ℝ → ℝ) (r z_dot : ι → ℝ)
     (hn0 : ∀ i, n i 0 = c)
     (hn : ∀ i, HasDerivAt (n i) (r i * c) 0)
     (hz : ∀ i, HasDerivAt (z i) (z_dot i) 0) :
     HasDerivAt (fun t => (∑ i, n i t * z i t) / ∑ i, n i t)
       (continuousPriceTheorem r (fun i => z i 0) z_dot) 0 := by
-  have hN_ne : (Fintype.card ι : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr Fintype.card_ne_zero
-  have hden0 : (∑ i : ι, n i 0) ≠ 0 := by
-    simp [hn0, mul_ne_zero hN_ne hc]
-  have hden : HasDerivAt (fun t => ∑ i, n i t) (∑ i, r i * c) 0 := by
-    have hfn : (fun t => ∑ i, n i t) = ∑ i, n i := by funext t; simp
-    rw [hfn]
-    exact HasDerivAt.sum (u := Finset.univ) fun i _ => hn i
-  have hnum : HasDerivAt (fun t => ∑ i, n i t * z i t)
-      (∑ i, (r i * c * z i 0 + c * z_dot i)) 0 := by
-    have hprod : ∀ i ∈ (Finset.univ : Finset ι),
-        HasDerivAt (fun t => n i t * z i t) (r i * c * z i 0 + c * z_dot i) 0 := by
-      intro i _
-      have hmul := (hn i).mul (hz i)
-      rwa [hn0 i] at hmul
-    have hfn : (fun t => ∑ i, n i t * z i t) = ∑ i, fun t => n i t * z i t := by funext t; simp
-    rw [hfn]
-    exact HasDerivAt.sum hprod
-  convert hnum.div hden hden0 using 1
-  unfold continuousPriceTheorem
-  rw [Cov_eq_sub]
-  simp_rw [hn0, 𝔼_eq_sum, Finset.sum_add_distrib, Finset.sum_const, Finset.card_univ,
-    nsmul_eq_mul]
-  have hrc : (∑ i, r i * c) = c * ∑ i, r i := by rw [Finset.mul_sum]; exact Finset.sum_congr rfl fun _ _ => mul_comm _ _
-  have hrzc : (∑ i, r i * c * z i 0) = c * ∑ i, r i * z i 0 := by
-    rw [Finset.mul_sum]; exact Finset.sum_congr rfl fun _ _ => by ring
-  have hzdc : (∑ i, c * z_dot i) = c * ∑ i, z_dot i := (Finset.mul_sum _ _ _).symm
-  have hcz : (∑ i, c * z i 0) = c * ∑ i, z i 0 := (Finset.mul_sum _ _ _).symm
-  rw [hrc, hrzc, hzdc]
-  field_simp [hN_ne, hc]
-  rw [hcz]
-  ring
-
-/-! ## `TraitTable` helpers -/
-
-/-- Apply `priceTheorem` to continuous columns extracted from a nonempty `TraitTable`. -/
-noncomputable def TraitTable.priceContinuous {names : Finset String} (tt : TraitTable names)
-    (hsize : 0 < tt.size)
-    (wName φName δName : String) (hw : wName ∈ names) (hφ : φName ∈ names) (hδ : δName ∈ names)
-    (hcw : tt.IsContinuousCol wName hw) (hcφ : tt.IsContinuousCol φName hφ)
-    (hcδ : tt.IsContinuousCol δName hδ) : ℝ :=
-  letI : Nonempty (Fin tt.size) := ⟨⟨0, hsize⟩⟩
-  priceTheorem (tt.continuousCol wName hw hcw) (tt.continuousCol φName hφ hcφ)
-    (tt.continuousCol δName hδ hcδ)
-
-/-- Positive selection (`s > 0`) on an observed polymorphic threshold trait gives a positive
-    selection differential on its latent liability `l`, when the observed column is the
-    expression of `l` at `θ`. The change in the next generation also requires liability to be
-    heritable; it equals this differential only with perfect transmission (`δ = 0`,
-    `priceTheorem_zero_bias`). -/
-theorem TraitTable.selection_on_expressed_selects_liability {names : Finset String}
-    (tt : TraitTable names) [Nonempty (Fin tt.size)] (name : String) (h : name ∈ names)
-    (hc : tt.IsThresholdCol name h) {θ : ℝ} {l : Fin tt.size → ℝ} (w₀ s : ℝ) (hs : 0 < s)
-    (hl : ∀ i, tt.affectedCol name h hc i = TraitValue.expressedAt θ (l i))
-    (h0 : ∃ i, tt.affectedCol name h hc i = 0) (h1 : ∃ i, tt.affectedCol name h hc i = 1)
-    (hw_pos : 0 < 𝔼[fun i => w₀ + s * tt.affectedCol name h hc i]) :
-    0 < selectionDifferential (fun i => w₀ + s * tt.affectedCol name h hc i) l := by
-  unfold selectionDifferential
-  rw [Cov_affine_left, Cov_comm]
-  have hcov := tt.Cov_liability_affectedCol_pos name h hc hl h0 h1
-  exact mul_pos (one_div_pos.mpr hw_pos) (mul_pos hs hcov)
+  -- Abundances relative to their common initial value.
+  have hm0 : ∀ i, (fun t => n i t / c) 0 = 1 := fun i => by
+    simp only [hn0 i, div_self hc]
+  have hmpos : (0 : ℝ) < ∑ i : ι, (fun t => n i t / c) 0 := by
+    simp only [hm0, Finset.sum_const, Finset.card_univ, nsmul_eq_mul, mul_one]
+    exact Nat.cast_pos.mpr Fintype.card_pos
+  have hm : ∀ i, HasDerivAt (fun t => n i t / c) (r i * (fun t => n i t / c) 0) 0 := fun i => by
+    rw [hm0 i, mul_one]
+    have h := (hn i).div_const c
+    rwa [mul_div_assoc, div_self hc, mul_one] at h
+  have hm0' : ∀ i, 0 ≤ (fun t => n i t / c) 0 := fun i => (hm0 i).symm ▸ zero_le_one
+  have key := continuousPriceTheorem_weighted_derivation (fun i t => n i t / c) z r z_dot
+    hm0' hmpos hm hz
+  have hq : FreqDist.normalize (fun i : ι => (fun t => n i t / c) 0) hm0' hmpos.ne' =
+      FreqDist.uniform ι := by
+    ext i
+    simp only [FreqDist.normalize_prob, hm0, Finset.sum_const, Finset.card_univ, nsmul_eq_mul,
+      mul_one, FreqDist.uniform]
+  rw [hq, continuousPriceTheoremWeighted_uniform] at key
+  have hfun : (fun t => (∑ i, n i t * z i t) / ∑ i, n i t) =
+      fun t => (∑ i, n i t / c * z i t) / ∑ i, n i t / c := by
+    funext t
+    have h1 : ∑ i, n i t / c * z i t = (∑ i, n i t * z i t) / c := by
+      rw [Finset.sum_div]
+      exact Finset.sum_congr rfl fun i _ => by ring
+    rw [← Finset.sum_div, h1, div_div_div_cancel_right₀ hc]
+  rw [hfun]
+  exact key

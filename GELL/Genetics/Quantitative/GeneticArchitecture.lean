@@ -11,7 +11,9 @@ public import GELL.Genetics.Quantitative.VarianceDecomposition
 Connects Mendelian genotypes (`DiploidGenotype`, `MultiLocus`) and Hardy–Weinberg proportions to
 `BreedingValue` and `VarianceDecomposition` (Fisher 1918; Falconer & Mackay 1996, ch. 7–8):
 Falconer's `(m, a, d)` scale, Fisher's average effect `α = a + d(q - p)`, `V_A = 2pqα²`,
-`V_D = (2pqd)²`, and additive multi-locus traits.
+`V_D = (2pqd)²`, and additive multi-locus traits. The breeding value of a whole genome is the
+least-squares prediction from the dosages of every allele at every locus
+(`multiLocusDosageBreedingValue`).
 
 ## References
 
@@ -24,116 +26,114 @@ Falconer's `(m, a, d)` scale, Fisher's average effect `α = a + d(q - p)`, `V_A 
 
 /-! ## Single biallelic locus -/
 
-/-- A locus carrying exactly two distinct alleles `alleleA` and `allelea`. -/
-structure BiallelicLocus where
-  locus : Locus
-  alleleA : Allele locus
-  allelea : Allele locus
-  ne : alleleA ≠ allelea
-  exhaust : ∀ x : Allele locus, x = alleleA ∨ x = allelea
-
 namespace BiallelicLocus
 
 variable (b : BiallelicLocus)
-
-theorem univ_alleles : (Finset.univ : Finset (Allele b.locus)) = {b.alleleA, b.allelea} := by
-  ext x
-  simp [b.exhaust x]
-
-theorem sum_alleles (f : Allele b.locus → ℝ) :
-    ∑ x : Allele b.locus, f x = f b.alleleA + f b.allelea := by
-  rw [b.univ_alleles, Finset.sum_pair b.ne]
-
-theorem freq_add_eq_one (p : AlleleFreq b.locus) :
-    p.freq b.alleleA + p.freq b.allelea = 1 := by
-  have h := p.total
-  rwa [b.sum_alleles] at h
 
 /-- Averaging any diploid function `F` over Hardy–Weinberg proportions at a biallelic locus gives
     `p² F(AA) + 2pq F(Aa) + q² F(aa)`. -/
 theorem sum_mul_hardyWeinberg_eq (p : AlleleFreq b.locus)
     (F : DiploidGenotype b.locus → ℝ) :
     ∑ g, F g * hardyWeinberg p g =
-      p.freq b.alleleA ^ 2 * F (DiploidGenotype.mk b.alleleA b.alleleA) +
-        2 * p.freq b.alleleA * p.freq b.allelea * F (DiploidGenotype.mk b.alleleA b.allelea) +
-        p.freq b.allelea ^ 2 * F (DiploidGenotype.mk b.allelea b.allelea) := by
-  rw [sum_mul_hardyWeinberg, Fintype.sum_prod_type, b.sum_alleles, b.sum_alleles, b.sum_alleles]
-  rw [DiploidGenotype.mk_comm b.allelea b.alleleA]
+      p.freq b.allele₁ ^ 2 * F (DiploidGenotype.mk b.allele₁ b.allele₁) +
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * F (DiploidGenotype.mk b.allele₁ b.allele₂) +
+        p.freq b.allele₂ ^ 2 * F (DiploidGenotype.mk b.allele₂ b.allele₂) := by
+  rw [← FreqDist.expect_eq_sum_mul, expect_hardyWeinberg]
+  simp only [FreqDist.expect, b.sum_alleles, DiploidGenotype.mk_comm b.allele₂ b.allele₁]
+  simp only [AlleleFreq.freq]
   ring
 
 /-- Falconer's `(m, a, d)` parameterization of genotypic value at a biallelic locus:
     `m + a` for `AA`, `m + d` for `Aa`, and `m - a` for `aa`. -/
 def genotypicVal (m a d : ℝ) (g : DiploidGenotype b.locus) : ℝ :=
-  if DiploidGenotype.dose b.alleleA g = 2 then m + a
-  else if DiploidGenotype.dose b.alleleA g = 1 then m + d
+  if DiploidGenotype.dose b.allele₁ g = 2 then m + a
+  else if DiploidGenotype.dose b.allele₁ g = 1 then m + d
   else m - a
 
+/-- The genotypic value of the homozygote of the first allele is `m + a`. -/
 @[simp] theorem genotypicVal_AA (m a d : ℝ) :
-    b.genotypicVal m a d (DiploidGenotype.mk b.alleleA b.alleleA) = m + a := by
+    b.genotypicVal m a d (DiploidGenotype.mk b.allele₁ b.allele₁) = m + a := by
   simp [genotypicVal]
 
+/-- The genotypic value of the heterozygote is `m + d`. -/
 @[simp] theorem genotypicVal_Aa (m a d : ℝ) :
-    b.genotypicVal m a d (DiploidGenotype.mk b.alleleA b.allelea) = m + d := by
-  have hne : b.allelea ≠ b.alleleA := b.ne.symm
+    b.genotypicVal m a d (DiploidGenotype.mk b.allele₁ b.allele₂) = m + d := by
+  have hne : b.allele₂ ≠ b.allele₁ := b.ne.symm
   simp [genotypicVal, hne]
 
+/-- The genotypic value of the homozygote of the second allele is `m - a`. -/
 @[simp] theorem genotypicVal_aa (m a d : ℝ) :
-    b.genotypicVal m a d (DiploidGenotype.mk b.allelea b.allelea) = m - a := by
-  have hne : b.allelea ≠ b.alleleA := b.ne.symm
+    b.genotypicVal m a d (DiploidGenotype.mk b.allele₂ b.allele₂) = m - a := by
+  have hne : b.allele₂ ≠ b.allele₁ := b.ne.symm
   simp [genotypicVal, hne]
 
 /-- Fisher's average effect of an allele substitution: `α = a + d(q - p)`. -/
 def averageEffect (p : AlleleFreq b.locus) (a d : ℝ) : ℝ :=
-  a + d * (p.freq b.allelea - p.freq b.alleleA)
+  a + d * (p.freq b.allele₂ - p.freq b.allele₁)
 
 /-- Mean genotypic value under Hardy–Weinberg: `m + a(p - q) + 2pqd`
     (Falconer & Mackay 1996, eq. 7.2, with baseline `m`). -/
 theorem meanGenotypicVal_hardyWeinberg (p : AlleleFreq b.locus) (m a d : ℝ) :
-    ∑ g, b.genotypicVal m a d g * hardyWeinberg p g =
-      m + a * (p.freq b.alleleA - p.freq b.allelea) +
-        2 * p.freq b.alleleA * p.freq b.allelea * d := by
+    (hardyWeinberg p).expect (b.genotypicVal m a d) =
+      m + a * (p.freq b.allele₁ - p.freq b.allele₂) +
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * d := by
   have hpq := b.freq_add_eq_one p
-  rw [b.sum_mul_hardyWeinberg_eq, b.genotypicVal_AA, b.genotypicVal_Aa, b.genotypicVal_aa]
-  calc p.freq b.alleleA ^ 2 * (m + a) +
-        2 * p.freq b.alleleA * p.freq b.allelea * (m + d) +
-        p.freq b.allelea ^ 2 * (m - a)
-      = m * (p.freq b.alleleA + p.freq b.allelea) ^ 2 +
-          a * (p.freq b.alleleA + p.freq b.allelea) * (p.freq b.alleleA - p.freq b.allelea) +
-          2 * p.freq b.alleleA * p.freq b.allelea * d := by ring
-    _ = m + a * (p.freq b.alleleA - p.freq b.allelea) +
-          2 * p.freq b.alleleA * p.freq b.allelea * d := by rw [hpq]; ring
+  rw [FreqDist.expect_eq_sum_mul, b.sum_mul_hardyWeinberg_eq, b.genotypicVal_AA,
+    b.genotypicVal_Aa, b.genotypicVal_aa]
+  calc p.freq b.allele₁ ^ 2 * (m + a) +
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * (m + d) +
+        p.freq b.allele₂ ^ 2 * (m - a)
+      = m * (p.freq b.allele₁ + p.freq b.allele₂) ^ 2 +
+          a * (p.freq b.allele₁ + p.freq b.allele₂) * (p.freq b.allele₁ - p.freq b.allele₂) +
+          2 * p.freq b.allele₁ * p.freq b.allele₂ * d := by ring
+    _ = m + a * (p.freq b.allele₁ - p.freq b.allele₂) +
+          2 * p.freq b.allele₁ * p.freq b.allele₂ * d := by rw [hpq]; ring
 
-/-- Finite allele-frequency change under Hardy–Weinberg and dominance: changing `p` to `p'` with
-    `Δp = p'(A) - p(A)` shifts the mean genotypic value by `2 α(p) Δp - 2 d (Δp)²`. Thus under
-    dominance (`d ≠ 0`), even random mating leaves a `-2 d (Δp)²` non-linear shift beyond the
-    parental average-effect prediction `2 α Δp`. -/
+/-- Finite allele-frequency change under Hardy–Weinberg and dominance: changing `p` to `p'`,
+    with `Δp = p'(A) - p(A)`, shifts the mean genotypic value by `2 α(p) Δp - 2 d (Δp)²`. Thus
+    under dominance (`d ≠ 0`), even random mating leaves a `-2 d (Δp)²` non-linear shift beyond
+    the parental average-effect prediction `2 α Δp`. -/
 theorem meanGenotypicVal_hardyWeinberg_diff (p p' : AlleleFreq b.locus) (m a d : ℝ) :
-    let Δp := p'.freq b.alleleA - p.freq b.alleleA
-    (∑ g, b.genotypicVal m a d g * hardyWeinberg p' g) -
-      (∑ g, b.genotypicVal m a d g * hardyWeinberg p g) =
-      2 * b.averageEffect p a d * Δp - 2 * d * Δp ^ 2 := by
-  intro Δp
-  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith [b.freq_add_eq_one p]
-  have hq' : p'.freq b.allelea = 1 - p'.freq b.alleleA := by linarith [b.freq_add_eq_one p']
+    (hardyWeinberg p').expect (b.genotypicVal m a d) -
+        (hardyWeinberg p).expect (b.genotypicVal m a d) =
+      2 * b.averageEffect p a d * (p'.freq b.allele₁ - p.freq b.allele₁) -
+        2 * d * (p'.freq b.allele₁ - p.freq b.allele₁) ^ 2 := by
+  have hq : p.freq b.allele₂ = 1 - p.freq b.allele₁ := by linarith [b.freq_add_eq_one p]
+  have hq' : p'.freq b.allele₂ = 1 - p'.freq b.allele₁ := by linarith [b.freq_add_eq_one p']
   rw [b.meanGenotypicVal_hardyWeinberg p', b.meanGenotypicVal_hardyWeinberg p]
-  simp only [averageEffect, Δp, hq, hq']
+  simp only [averageEffect, hq, hq']
   ring
 
 /-- Mean genotypic value at a biallelic locus with Wright's inbreeding coefficient `F`:
     `P_F(AA) = p² + pqF`, `P_F(Aa) = 2pq(1 - F)`, `P_F(aa) = q² + pqF`, giving
-    `M_F = m + a(p - q) + 2pqd(1 - F)` (Falconer & Mackay 1996, ch. 14). -/
+    `M_F = m + a(p - q) + 2pqd(1 - F)` (Falconer & Mackay 1996, ch. 14). It is the mean over
+    the inbred genotype distribution (`expect_genotypicVal_inbredDist`). -/
 noncomputable def meanGenotypicValInbred (p : AlleleFreq b.locus) (m a d F : ℝ) : ℝ :=
-  (p.freq b.alleleA ^ 2 + p.freq b.alleleA * p.freq b.allelea * F) * (m + a) +
-    (2 * p.freq b.alleleA * p.freq b.allelea * (1 - F)) * (m + d) +
-    (p.freq b.allelea ^ 2 + p.freq b.alleleA * p.freq b.allelea * F) * (m - a)
+  (p.freq b.allele₁ ^ 2 + p.freq b.allele₁ * p.freq b.allele₂ * F) * (m + a) +
+    (2 * p.freq b.allele₁ * p.freq b.allele₂ * (1 - F)) * (m + d) +
+    (p.freq b.allele₂ ^ 2 + p.freq b.allele₁ * p.freq b.allele₂ * F) * (m - a)
 
+/-- The mean genotypic value with inbreeding: `m + a(p - q) + 2pqd(1 - F)`. -/
 theorem meanGenotypicValInbred_eq (p : AlleleFreq b.locus) (m a d F : ℝ) :
     b.meanGenotypicValInbred p m a d F =
-      m + a * (p.freq b.alleleA - p.freq b.allelea) +
-        2 * p.freq b.alleleA * p.freq b.allelea * d * (1 - F) := by
+      m + a * (p.freq b.allele₁ - p.freq b.allele₂) +
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * d * (1 - F) := by
   have hpq := b.freq_add_eq_one p
   unfold meanGenotypicValInbred
-  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith
+  have hq : p.freq b.allele₂ = 1 - p.freq b.allele₁ := by linarith
+  rw [hq]
+  ring
+
+/-- **The inbred mean is the mean over the inbred distribution.** The mean genotypic value over
+    the genotype distribution with allele frequencies `p` and inbreeding coefficient `F`
+    (`inbredDist`, whose `F_IS` is `F`) is `meanGenotypicValInbred`. -/
+theorem expect_genotypicVal_inbredDist (p : AlleleFreq b.locus) (m a d : ℝ) (F : unitInterval) :
+    (inbredDist p F).expect (b.genotypicVal m a d) = b.meanGenotypicValInbred p m a d F := by
+  have hpq := b.freq_add_eq_one p
+  have hq : p.freq b.allele₂ = 1 - p.freq b.allele₁ := by linarith
+  rw [expect_inbredDist, b.meanGenotypicVal_hardyWeinberg, b.meanGenotypicValInbred_eq]
+  simp only [FreqDist.expect, b.sum_alleles, b.genotypicVal_AA, b.genotypicVal_aa]
+  change _ + (F : ℝ) * (p.freq b.allele₁ * (m + a) + p.freq b.allele₂ * (m - a)) = _
   rw [hq]
   ring
 
@@ -142,117 +142,178 @@ theorem meanGenotypicValInbred_eq (p : AlleleFreq b.locus) (m a d F : ℝ) :
     by `-2 p q (F₂ - F₁) d`. -/
 theorem meanGenotypicValInbred_diff (p : AlleleFreq b.locus) (m a d F₁ F₂ : ℝ) :
     b.meanGenotypicValInbred p m a d F₂ - b.meanGenotypicValInbred p m a d F₁ =
-      -2 * p.freq b.alleleA * p.freq b.allelea * (F₂ - F₁) * d := by
+      -2 * p.freq b.allele₁ * p.freq b.allele₂ * (F₂ - F₁) * d := by
   rw [b.meanGenotypicValInbred_eq, b.meanGenotypicValInbred_eq]
   ring
 
+/-- The dose of the first allele of a biallelic locus, as a real number. -/
+def dose₁ (g : DiploidGenotype b.locus) : ℝ :=
+  (DiploidGenotype.dose b.allele₁ g : ℝ)
+
 /-- Mean dosage of `A` under Hardy–Weinberg is `2p`. -/
 theorem meanDosage_hardyWeinberg (p : AlleleFreq b.locus) :
-    ∑ g, (DiploidGenotype.dose b.alleleA g : ℝ) * hardyWeinberg p g = 2 * p.freq b.alleleA := by
+    (hardyWeinberg p).expect b.dose₁ = 2 * p.freq b.allele₁ := by
   have hpq := b.freq_add_eq_one p
-  have hne : b.allelea ≠ b.alleleA := b.ne.symm
-  rw [b.sum_mul_hardyWeinberg_eq]
-  simp only [DiploidGenotype.dose_self, DiploidGenotype.dose_mk, ite_true, ite_eq_right hne,
-    Nat.cast_ofNat, Nat.cast_one, Nat.cast_zero, add_zero]
-  calc p.freq b.alleleA ^ 2 * 2 + 2 * p.freq b.alleleA * p.freq b.allelea * 1 +
-        p.freq b.allelea ^ 2 * 0
-      = 2 * p.freq b.alleleA * (p.freq b.alleleA + p.freq b.allelea) := by ring
-    _ = 2 * p.freq b.alleleA := by rw [hpq, mul_one]
+  have hne : b.allele₂ ≠ b.allele₁ := b.ne.symm
+  rw [FreqDist.expect_eq_sum_mul, b.sum_mul_hardyWeinberg_eq]
+  simp only [dose₁, DiploidGenotype.dose_self, DiploidGenotype.dose_mk, ite_true,
+    ite_eq_right hne, Nat.cast_ofNat, Nat.cast_one, Nat.cast_zero, add_zero]
+  calc p.freq b.allele₁ ^ 2 * 2 + 2 * p.freq b.allele₁ * p.freq b.allele₂ * 1 +
+        p.freq b.allele₂ ^ 2 * 0
+      = 2 * p.freq b.allele₁ * (p.freq b.allele₁ + p.freq b.allele₂) := by ring
+    _ = 2 * p.freq b.allele₁ := by rw [hpq, mul_one]
 
 /-- Variance of allelic dosage `dose A ∈ {0, 1, 2}` under Hardy–Weinberg is `2pq`. -/
 theorem varDosage_hardyWeinberg (p : AlleleFreq b.locus) :
-    ∑ g, ((DiploidGenotype.dose b.alleleA g : ℝ) - 2 * p.freq b.alleleA) ^ 2 * hardyWeinberg p g =
-      2 * p.freq b.alleleA * p.freq b.allelea := by
+    (hardyWeinberg p).var b.dose₁ = 2 * p.freq b.allele₁ * p.freq b.allele₂ := by
   have hpq := b.freq_add_eq_one p
-  have hne : b.allelea ≠ b.alleleA := b.ne.symm
-  rw [b.sum_mul_hardyWeinberg_eq]
-  simp only [DiploidGenotype.dose_self, DiploidGenotype.dose_mk, ite_true, ite_eq_right hne,
-    Nat.cast_ofNat, Nat.cast_one, Nat.cast_zero, add_zero]
-  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith
+  have hne : b.allele₂ ≠ b.allele₁ := b.ne.symm
+  rw [FreqDist.var_eq_sum_mul, b.meanDosage_hardyWeinberg, b.sum_mul_hardyWeinberg_eq]
+  simp only [dose₁, DiploidGenotype.dose_self, DiploidGenotype.dose_mk, ite_true,
+    ite_eq_right hne, Nat.cast_ofNat, Nat.cast_one, Nat.cast_zero, add_zero]
+  have hq : p.freq b.allele₂ = 1 - p.freq b.allele₁ := by linarith
   rw [hq]
   ring
 
 /-- Covariance of genotypic value with allelic dosage under Hardy–Weinberg equals `2pq · α`. -/
 theorem covDosageGenotypic_hardyWeinberg (p : AlleleFreq b.locus) (m a d : ℝ) :
-    (∑ g, (DiploidGenotype.dose b.alleleA g : ℝ) * b.genotypicVal m a d g * hardyWeinberg p g) -
-      (2 * p.freq b.alleleA) * (∑ g, b.genotypicVal m a d g * hardyWeinberg p g) =
-      2 * p.freq b.alleleA * p.freq b.allelea * b.averageEffect p a d := by
+    (hardyWeinberg p).cov b.dose₁ (b.genotypicVal m a d) =
+      2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d := by
   have hpq := b.freq_add_eq_one p
-  have hne : b.allelea ≠ b.alleleA := b.ne.symm
-  rw [b.meanGenotypicVal_hardyWeinberg, b.sum_mul_hardyWeinberg_eq, b.genotypicVal_AA,
+  have hne : b.allele₂ ≠ b.allele₁ := b.ne.symm
+  rw [FreqDist.cov, b.meanDosage_hardyWeinberg, b.meanGenotypicVal_hardyWeinberg,
+    FreqDist.expect_eq_sum_mul, b.sum_mul_hardyWeinberg_eq, b.genotypicVal_AA,
     b.genotypicVal_Aa, b.genotypicVal_aa]
-  simp only [DiploidGenotype.dose_self, DiploidGenotype.dose_mk, ite_true, ite_eq_right hne,
-    Nat.cast_ofNat, Nat.cast_one, Nat.cast_zero, add_zero, averageEffect]
-  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith
+  simp only [dose₁, DiploidGenotype.dose_self, DiploidGenotype.dose_mk, ite_true,
+    ite_eq_right hne, Nat.cast_ofNat, Nat.cast_one, Nat.cast_zero, add_zero, averageEffect]
+  have hq : p.freq b.allele₂ = 1 - p.freq b.allele₁ := by linarith
   rw [hq]
   ring
 
 /-- Genotypic variance under Hardy–Weinberg: `V_G = 2pqα² + (2pqd)²` (Falconer & Mackay 1996). -/
 theorem varGenotypic_hardyWeinberg (p : AlleleFreq b.locus) (m a d : ℝ) :
-    (∑ g, (b.genotypicVal m a d g -
-        (∑ g', b.genotypicVal m a d g' * hardyWeinberg p g')) ^ 2 * hardyWeinberg p g) =
-      2 * p.freq b.alleleA * p.freq b.allelea * b.averageEffect p a d ^ 2 +
-        (2 * p.freq b.alleleA * p.freq b.allelea * d) ^ 2 := by
+    (hardyWeinberg p).var (b.genotypicVal m a d) =
+      2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d ^ 2 +
+        (2 * p.freq b.allele₁ * p.freq b.allele₂ * d) ^ 2 := by
   have hpq := b.freq_add_eq_one p
-  rw [b.meanGenotypicVal_hardyWeinberg, b.sum_mul_hardyWeinberg_eq, b.genotypicVal_AA,
-    b.genotypicVal_Aa, b.genotypicVal_aa]
+  rw [FreqDist.var_eq_sum_mul, b.meanGenotypicVal_hardyWeinberg, b.sum_mul_hardyWeinberg_eq,
+    b.genotypicVal_AA, b.genotypicVal_Aa, b.genotypicVal_aa]
   simp only [averageEffect]
-  have hq : p.freq b.allelea = 1 - p.freq b.alleleA := by linarith
+  have hq : p.freq b.allele₂ = 1 - p.freq b.allele₁ := by linarith
   rw [hq]
   ring
 
-/-! ### Link to `BreedingValue` and `VarianceDecomposition` -/
+/-- **Fisher's average effect is the regression of genotypic value on dosage.** In a polymorphic
+    Hardy–Weinberg distribution, the slope of the regression of genotypic value on the dose of
+    an allele is `α = a + d(q - p)`. -/
+theorem regressionSlope_hardyWeinberg (p : AlleleFreq b.locus) (m a d : ℝ)
+    (hp0 : 0 < p.freq b.allele₁) (hq0 : 0 < p.freq b.allele₂) :
+    (hardyWeinberg p).cov b.dose₁ (b.genotypicVal m a d) / (hardyWeinberg p).var b.dose₁ =
+      b.averageEffect p a d := by
+  rw [b.covDosageGenotypic_hardyWeinberg, b.varDosage_hardyWeinberg]
+  field_simp [(mul_pos (mul_pos two_pos hp0) hq0).ne']
+
+/-- The additive variance under Hardy–Weinberg, the variance of the regression on dosage, is
+    `V_A = 2pqα²`. -/
+theorem additiveVariance_hardyWeinberg (p : AlleleFreq b.locus) (a d : ℝ) :
+    b.averageEffect p a d ^ 2 * (hardyWeinberg p).var b.dose₁ =
+      2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d ^ 2 := by
+  rw [b.varDosage_hardyWeinberg]
+  ring
+
+/-- The dominance variance under Hardy–Weinberg, what the regression on dosage leaves of the
+    genotypic variance, is `V_D = (2pqd)²`. -/
+theorem dominanceVariance_hardyWeinberg (p : AlleleFreq b.locus) (m a d : ℝ) :
+    (hardyWeinberg p).var (b.genotypicVal m a d) -
+        b.averageEffect p a d ^ 2 * (hardyWeinberg p).var b.dose₁ =
+      (2 * p.freq b.allele₁ * p.freq b.allele₂ * d) ^ 2 := by
+  rw [b.varGenotypic_hardyWeinberg, b.additiveVariance_hardyWeinberg]
+  ring
+
+/-! ### Link to `BreedingValue` and `VarianceDecomposition`
+
+A finite population realizes a genotype distribution when averages over its individuals are
+averages over the distribution (`RealizesDist`): the moments above are then those of the
+population, with the uniform `𝔼`, `Var` and `Cov`. -/
 
 section EmpiricalHW
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+variable {ι : Type*} [Fintype ι] [Nonempty ι]
 
-/-- Population `g` realizes genotype distribution `P` when expectations match `P`-weighted sums. -/
-def RealizesDist {l : Locus} (g : ι → DiploidGenotype l) (P : DiploidGenotype l → ℝ) : Prop :=
-  ∀ F : DiploidGenotype l → ℝ, 𝔼[fun i => F (g i)] = ∑ γ, F γ * P γ
+/-- The moments of dosage and genotypic value in a finite population that realizes
+    Hardy–Weinberg proportions. -/
+private theorem moments_of_realizesDist (p : AlleleFreq b.locus) (m a d : ℝ)
+    {g : ι → DiploidGenotype b.locus} (hHW : RealizesDist g (hardyWeinberg p)) :
+    Var[fun i => b.dose₁ (g i)] = 2 * p.freq b.allele₁ * p.freq b.allele₂ ∧
+      Cov[fun i => b.dose₁ (g i), fun i => b.genotypicVal m a d (g i)] =
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d ∧
+      Var[fun i => b.genotypicVal m a d (g i)] =
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d ^ 2 +
+          (2 * p.freq b.allele₁ * p.freq b.allele₂ * d) ^ 2 := by
+  have hg : genotypeFreqOfPop g = hardyWeinberg p := (realizesDist_iff g _).mp hHW
+  have hvar : ∀ F : DiploidGenotype b.locus → ℝ,
+      Var[fun i => F (g i)] = (hardyWeinberg p).var F := fun F => by
+    rw [← hg, genotypeFreqOfPop, FreqDist.var_map, FreqDist.var_uniform]
+  have hcov : ∀ F H : DiploidGenotype b.locus → ℝ,
+      Cov[fun i => F (g i), fun i => H (g i)] = (hardyWeinberg p).cov F H := fun F H => by
+    rw [← hg, genotypeFreqOfPop, FreqDist.cov_map, FreqDist.cov_uniform]
+  exact ⟨by rw [hvar, b.varDosage_hardyWeinberg],
+    by rw [hcov, b.covDosageGenotypic_hardyWeinberg],
+    by rw [hvar, b.varGenotypic_hardyWeinberg]⟩
+
+/-- In a polymorphic finite population in Hardy–Weinberg proportions, the regression slope of
+    genotypic value on allele dosage is Fisher's `α = a + d(q - p)` (Fisher 1918). -/
+theorem falconer_regressionSlope (p : AlleleFreq b.locus) (m a d : ℝ)
+    (g : ι → DiploidGenotype b.locus) (hHW : RealizesDist g (hardyWeinberg p))
+    (hp0 : 0 < p.freq b.allele₁) (hq0 : 0 < p.freq b.allele₂) :
+    regressionSlope (fun i => b.dose₁ (g i)) (fun i => b.genotypicVal m a d (g i)) =
+      b.averageEffect p a d := by
+  obtain ⟨hVarX, hCov, -⟩ := b.moments_of_realizesDist p m a d hHW
+  unfold regressionSlope
+  rw [hCov, hVarX]
+  field_simp [(mul_pos (mul_pos two_pos hp0) hq0).ne']
+
+/-- In a polymorphic finite population in Hardy–Weinberg proportions, the additive variance is
+    `V_A = 2pqα²` (Falconer & Mackay 1996, ch. 8). -/
+theorem falconer_additiveVariance (p : AlleleFreq b.locus) (m a d : ℝ)
+    (g : ι → DiploidGenotype b.locus) (hHW : RealizesDist g (hardyWeinberg p))
+    (hp0 : 0 < p.freq b.allele₁) (hq0 : 0 < p.freq b.allele₂) :
+    Var[additiveGeneticValue (fun i => b.dose₁ (g i)) fun i => b.genotypicVal m a d (g i)] =
+      2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d ^ 2 := by
+  obtain ⟨hVarX, hCov, -⟩ := b.moments_of_realizesDist p m a d hHW
+  unfold additiveGeneticValue
+  rw [Var_breedingValue, hCov, hVarX]
+  field_simp [(mul_pos (mul_pos two_pos hp0) hq0).ne']
+
+/-- In a polymorphic finite population in Hardy–Weinberg proportions, the dominance variance is
+    `V_D = (2pqd)²` (Falconer & Mackay 1996, ch. 8). -/
+theorem falconer_dominanceVariance (p : AlleleFreq b.locus) (m a d : ℝ)
+    (g : ι → DiploidGenotype b.locus) (hHW : RealizesDist g (hardyWeinberg p))
+    (hp0 : 0 < p.freq b.allele₁) (hq0 : 0 < p.freq b.allele₂) :
+    Var[dominanceDeviation (fun i => b.dose₁ (g i)) fun i => b.genotypicVal m a d (g i)] =
+      (2 * p.freq b.allele₁ * p.freq b.allele₂ * d) ^ 2 := by
+  obtain ⟨-, -, hVG⟩ := b.moments_of_realizesDist p m a d hHW
+  have hVA := b.falconer_additiveVariance p m a d g hHW hp0 hq0
+  have hsplit := Var_genotypicValue_decomp (fun i => b.dose₁ (g i))
+    fun i => b.genotypicVal m a d (g i)
+  linarith
 
 /-- In a polymorphic Hardy–Weinberg population, the regression slope of `G` on allele dosage is
     Fisher's `α = a + d(q - p)`, `V_A = 2pqα²`, and `V_D = (2pqd)²` (Fisher 1918; Falconer &
-    Mackay 1996, ch. 7–8). -/
+    Mackay 1996, ch. 7–8): the three statements `falconer_regressionSlope`,
+    `falconer_additiveVariance` and `falconer_dominanceVariance` together. -/
 theorem falconer_variance_bridge (p : AlleleFreq b.locus) (m a d : ℝ)
     (g : ι → DiploidGenotype b.locus) (hHW : RealizesDist g (hardyWeinberg p))
-    (hp0 : 0 < p.freq b.alleleA) (hq0 : 0 < p.freq b.allelea) :
-    let x := fun i => (DiploidGenotype.dose b.alleleA (g i) : ℝ)
-    let G := fun i => b.genotypicVal m a d (g i)
-    regressionSlope x G = b.averageEffect p a d ∧
-      Var[additiveGeneticValue x G] =
-        2 * p.freq b.alleleA * p.freq b.allelea * b.averageEffect p a d ^ 2 ∧
-      Var[dominanceDeviation x G] =
-        (2 * p.freq b.alleleA * p.freq b.allelea * d) ^ 2 := by
-  intro x G
-  have hEx : 𝔼[x] = 2 * p.freq b.alleleA := by
-    rw [hHW (fun γ => (DiploidGenotype.dose b.alleleA γ : ℝ)), b.meanDosage_hardyWeinberg]
-  have hVarX : Var[x] = 2 * p.freq b.alleleA * p.freq b.allelea := by
-    rw [Var_eq_𝔼_sq, hEx,
-      hHW (fun γ => ((DiploidGenotype.dose b.alleleA γ : ℝ) - 2 * p.freq b.alleleA) ^ 2),
-      b.varDosage_hardyWeinberg]
-  have hCov : Cov[x, G] = 2 * p.freq b.alleleA * p.freq b.allelea * b.averageEffect p a d := by
-    rw [Cov_eq_sub, hEx, hHW (fun γ => b.genotypicVal m a d γ),
-      hHW (fun γ => (DiploidGenotype.dose b.alleleA γ : ℝ) * b.genotypicVal m a d γ),
-      b.covDosageGenotypic_hardyWeinberg]
-  have hSlope : regressionSlope x G = b.averageEffect p a d := by
-    unfold regressionSlope
-    rw [hCov, hVarX]
-    field_simp [(mul_pos (mul_pos two_pos hp0) hq0).ne']
-  have hVA : Var[additiveGeneticValue x G] =
-      2 * p.freq b.alleleA * p.freq b.allelea * b.averageEffect p a d ^ 2 := by
-    unfold additiveGeneticValue
-    rw [Var_breedingValue x G, hCov, hVarX]
-    field_simp [(mul_pos (mul_pos two_pos hp0) hq0).ne']
-  have hVG : Var[G] = 2 * p.freq b.alleleA * p.freq b.allelea * b.averageEffect p a d ^ 2 +
-      (2 * p.freq b.alleleA * p.freq b.allelea * d) ^ 2 := by
-    rw [Var_eq_𝔼_sq, hHW (fun γ => b.genotypicVal m a d γ),
-      hHW (fun γ => (b.genotypicVal m a d γ - ∑ g', b.genotypicVal m a d g' * hardyWeinberg p g') ^ 2),
-      b.varGenotypic_hardyWeinberg]
-  have hVD : Var[dominanceDeviation x G] = (2 * p.freq b.alleleA * p.freq b.allelea * d) ^ 2 := by
-    have hsplit := Var_genotypicValue_decomp x G
-    linarith
-  exact ⟨hSlope, hVA, hVD⟩
+    (hp0 : 0 < p.freq b.allele₁) (hq0 : 0 < p.freq b.allele₂) :
+    regressionSlope (fun i => b.dose₁ (g i)) (fun i => b.genotypicVal m a d (g i)) =
+        b.averageEffect p a d ∧
+      Var[additiveGeneticValue (fun i => b.dose₁ (g i)) fun i => b.genotypicVal m a d (g i)] =
+        2 * p.freq b.allele₁ * p.freq b.allele₂ * b.averageEffect p a d ^ 2 ∧
+      Var[dominanceDeviation (fun i => b.dose₁ (g i)) fun i => b.genotypicVal m a d (g i)] =
+        (2 * p.freq b.allele₁ * p.freq b.allele₂ * d) ^ 2 :=
+  ⟨b.falconer_regressionSlope p m a d g hHW hp0 hq0,
+    b.falconer_additiveVariance p m a d g hHW hp0 hq0,
+    b.falconer_dominanceVariance p m a d g hHW hp0 hq0⟩
 
 end EmpiricalHW
 
@@ -263,7 +324,7 @@ end BiallelicLocus
 section MultiLocusArchitecture
 
 variable {L : Loci}
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+variable {ι : Type*} [Fintype ι]
 
 /-- A non-epistatic multi-locus trait across genome `L` (additive across loci, allowing dominance
     within each locus): baseline `z₀` plus locus-specific genotypic effects. -/
@@ -271,7 +332,9 @@ def multiLocusTrait (z₀ : ℝ) (eff : (l : {x // x ∈ L}) → DiploidGenotype
     (g : DiploidGenotype.MultiLocus L) : ℝ :=
   z₀ + ∑ l, eff l (g.at l)
 
-theorem 𝔼_multiLocusTrait (z₀ : ℝ) (eff : (l : {x // x ∈ L}) → DiploidGenotype l.val → ℝ)
+/-- The mean of a multilocus trait is its baseline plus the mean effects of the loci. -/
+theorem 𝔼_multiLocusTrait [Nonempty ι] (z₀ : ℝ)
+    (eff : (l : {x // x ∈ L}) → DiploidGenotype l.val → ℝ)
     (G : ι → DiploidGenotype.MultiLocus L) :
     𝔼[fun i => multiLocusTrait z₀ eff (G i)] =
       z₀ + ∑ l, 𝔼[fun i => eff l ((G i).at l)] := by
@@ -288,37 +351,28 @@ theorem Var_multiLocusTrait_of_uncorrelated (z₀ : ℝ)
     Var[fun i => multiLocusTrait z₀ eff (G i)] =
       ∑ l, Var[fun i => eff l ((G i).at l)] := by
   classical
-  have hshift : (fun i => multiLocusTrait z₀ eff (G i)) =
-      fun i => (∑ l, eff l ((G i).at l)) + z₀ := by
-    funext i; unfold multiLocusTrait; ring
-  rw [hshift, Var_add_const, ← Cov_self, Cov_finsetSum_right]
-  refine Finset.sum_congr rfl fun l₂ _ => ?_
-  rw [Cov_comm, Cov_finsetSum_right]
-  have hterm : ∀ l₁ : {x // x ∈ L},
-      Cov[fun i => eff l₂ ((G i).at l₂), fun i => eff l₁ ((G i).at l₁)] =
-        if l₁ = l₂ then Var[fun i => eff l₂ ((G i).at l₂)] else 0 := by
-    intro l₁
-    by_cases h12 : l₁ = l₂
-    · subst h12; simp [Cov_self]
-    · rw [Cov_comm, horth l₁ l₂ h12, ite_eq_right h12]
-  simp_rw [hterm, Fintype.sum_ite_eq' l₂ (fun _ => Var[fun i => eff l₂ ((G i).at l₂)])]
+  rw [← Var_finsetSum_of_uncorrelated fun j _ k _ hjk => horth j k hjk]
+  simp only [multiLocusTrait, add_comm z₀, Var_add_const]
 
-/-- Multi-locus, multi-allelic breeding value built from `DiploidGenotype.dose` across `MultiLocus L`. -/
-noncomputable def multiLocusDosageBreedingValue
-    (G : ι → DiploidGenotype.MultiLocus L) (φ : ι → ℝ)
-    (α : (s : (l : {x // x ∈ L}) × Allele l.val) → ℝ) : ι → ℝ :=
-  generalMultiBreedingValue
-    (fun (s : (l : {x // x ∈ L}) × Allele l.val) i =>
-      (DiploidGenotype.dose s.2 ((G i).at s.1) : ℝ))
-    φ α
+/-- Multi-locus, multi-allelic breeding value: the least-squares prediction of a trait from the
+    dosages of every allele at every locus, in linkage disequilibrium or not. -/
+noncomputable def multiLocusDosageBreedingValue (G : ι → DiploidGenotype.MultiLocus L)
+    (φ : ι → ℝ) : ι → ℝ :=
+  jointBreedingValue (genomeDosages G) φ
 
-theorem Cov_multiLocusDosageBreedingValue_residual
-    (G : ι → DiploidGenotype.MultiLocus L) (φ : ι → ℝ)
-    (α : (s : (l : {x // x ∈ L}) × Allele l.val) → ℝ)
-    (hnorm : IsNormalEquations
-      (fun (s : (l : {x // x ∈ L}) × Allele l.val) i =>
-        (DiploidGenotype.dose s.2 ((G i).at s.1) : ℝ)) φ α) :
-    Cov[φ - multiLocusDosageBreedingValue G φ α, multiLocusDosageBreedingValue G φ α] = 0 :=
-  Cov_generalMultiBreedingResidual_generalMultiBreedingValue hnorm
+/-- What the breeding value of the genome leaves out of a trait is uncorrelated with the dosage of
+    every allele at every locus. -/
+theorem Cov_multiLocusDosageBreedingValue_residual (G : ι → DiploidGenotype.MultiLocus L)
+    (φ : ι → ℝ) (s : (l : {x // x ∈ L}) × Allele l.val) :
+    Cov[genomeDosages G s, φ - multiLocusDosageBreedingValue G φ] = 0 :=
+  Cov_jointBreedingResidual (genomeDosages G) φ s
+
+/-- For a trait to which alleles add their effects `β`, the breeding value is the whole trait. -/
+theorem multiLocusDosageBreedingValue_of_additive
+    (G : ι → DiploidGenotype.MultiLocus L) (z₀ : ℝ)
+    (β : (l : {x // x ∈ L}) × Allele l.val → ℝ) :
+    (multiLocusDosageBreedingValue G fun i => z₀ + ∑ s, β s * genomeDosages G s i) =
+      fun i => z₀ + ∑ s, β s * genomeDosages G s i :=
+  multipleRegressionFit_of_linear (genomeDosages G) z₀ β
 
 end MultiLocusArchitecture

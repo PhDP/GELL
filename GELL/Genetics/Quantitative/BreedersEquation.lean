@@ -1,8 +1,5 @@
 module
 
-public import Mathlib.Tactic.Ring
-public import Mathlib.Tactic.FieldSimp
-public import GELL.Genetics.Quantitative.SelectionDifferential
 public import GELL.Genetics.Quantitative.Heritability
 public import GELL.Genetics.Quantitative.Robertson
 
@@ -23,7 +20,7 @@ exact discrepancy `Cov[ε, g]` where `ε` is the residual of fitness regressed o
 * Queller, D. C. (2017). Fundamental theorems of evolution. *Am. Nat.* 189, 345–353.
 -/
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+variable {ι : Type*} [Fintype ι]
 
 /-- The breeder's equation formula, `R = S · h²`.
     Algebraically defined for any `w : ι → ℝ` (`E[w] = 0` makes both `robertsonTheorem` and
@@ -32,6 +29,30 @@ variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteM
 noncomputable def breedersEquation (w genotype phenotype : ι → ℝ) : ℝ :=
   selectionDifferential w phenotype * heritability genotype phenotype
 
+/-- **Robertson versus the breeder's equation, for any breeding value.** Let `A` be a part of the
+    phenotype that satisfies Fisher's identity `Cov[φ, A] = Var[A]`, as breeding values on one or
+    several predictors do. Then `Cov[w, A] = (Var[A] / Var[φ]) Cov[w, φ] + Cov[e_w, A]`, where
+    `e_w` is the residual of the regression of fitness on the phenotype (Morrissey et al. 2010).
+    No assumption on `Var[φ]` is needed: if it is zero, `A` is constant and both sides are 0. -/
+theorem Cov_eq_heritability_mul_add_of_Cov_self {phenotype A : ι → ℝ}
+    (hA : Cov[phenotype, A] = Var[A]) (w : ι → ℝ) :
+    Cov[w, A] = Var[A] / Var[phenotype] * Cov[w, phenotype] +
+      Cov[regressionResidual phenotype w, A] := by
+  rcases eq_or_ne Var[phenotype] 0 with h0 | hVarP
+  · -- `Var[φ] = 0`: `A` is constant, so both sides are 0.
+    have hA0 : Var[A] = 0 := by
+      rw [← hA, Cov_comm, Cov_eq_zero_of_Var_eq_zero A h0]
+    rw [Cov_eq_zero_of_Var_eq_zero w hA0, Cov_eq_zero_of_Var_eq_zero _ hA0, hA0]
+    simp
+  · conv_lhs => arg 1; rw [← regressionFit_add_regressionResidual phenotype w]
+    rw [Cov_add_left]
+    congr 1
+    conv_lhs => arg 1; unfold regressionFit
+    rw [Cov_affine_left, Cov_sub_const_left, hA]
+    unfold regressionSlope
+    rw [Cov_comm phenotype w]
+    field_simp [hVarP]
+
 /-- Exact discrepancy between Robertson's theorem and the breeder's equation:
     `Cov[w, g] = h² Cov[w, φ] + Cov[breedingResidual φ w, g]`
     (Morrissey et al. 2010). No assumption on `Var[φ]` is needed: if it is zero, `g` is
@@ -39,21 +60,8 @@ noncomputable def breedersEquation (w genotype phenotype : ι → ℝ) : ℝ :=
 theorem Cov_breedingValue_eq_heritability_mul_add (w genotype phenotype : ι → ℝ) :
     Cov[w, breedingValue genotype phenotype] =
       heritability genotype phenotype * Cov[w, phenotype] +
-        Cov[breedingResidual phenotype w, breedingValue genotype phenotype] := by
-  rcases eq_or_ne Var[phenotype] 0 with h0 | hVarP
-  · -- `Var[φ] = 0`: `g` is constant, so both sides are 0.
-    have hc : Cov[genotype, phenotype] = 0 := Cov_eq_zero_of_Var_eq_zero genotype h0
-    have hb : breedingValue genotype phenotype = fun _ => 𝔼[phenotype] := by
-      funext i; simp [breedingValue, regressionSlope, hc]
-    simp [hb, Cov_const_right, Cov_eq_zero_of_Var_eq_zero w h0]
-  · conv_lhs => arg 1; rw [← breedingValue_add_breedingResidual phenotype w]
-    rw [Cov_add_left]
-    congr 1
-    conv_lhs => arg 1; unfold breedingValue
-    rw [Cov_affine_left, Cov_sub_const_left, Cov_self_breedingValue]
-    unfold regressionSlope heritability
-    rw [Cov_comm phenotype w]
-    field_simp [hVarP]
+        Cov[breedingResidual phenotype w, breedingValue genotype phenotype] :=
+  Cov_eq_heritability_mul_add_of_Cov_self (Cov_self_breedingValue genotype phenotype) w
 
 /-- Deriving the breeder's equation from Robertson's theorem when the fitness residual
     does not covary with the breeding value (`Cov[breedingResidual φ w, g] = 0`). -/
@@ -86,19 +94,16 @@ theorem robertsonTheorem_eq_breedersEquation_iff (w genotype phenotype : ι → 
 
 /-- When fitness is linear in the measured phenotype (`w = a + β φ`), the breeder's
     equation matches Robertson's theorem. -/
-theorem breedersEquation_of_linearFitness (a β : ℝ) (genotype phenotype : ι → ℝ) :
+theorem breedersEquation_of_linearFitness [Nonempty ι] (a β : ℝ) (genotype phenotype : ι → ℝ) :
     robertsonTheorem (fun i => a + β * phenotype i) genotype phenotype =
       breedersEquation (fun i => a + β * phenotype i) genotype phenotype := by
   refine breedersEquation_derivation _ genotype phenotype ?_
   rcases eq_or_ne Var[phenotype] 0 with h0 | hVarP
   · -- `Var[φ] = 0`: `g` is constant, so it does not covary with anything.
-    have hc : Cov[genotype, phenotype] = 0 := Cov_eq_zero_of_Var_eq_zero genotype h0
-    have hb : breedingValue genotype phenotype = fun _ => 𝔼[phenotype] := by
-      funext i; simp [breedingValue, regressionSlope, hc]
-    rw [hb, Cov_const_right]
+    rw [breedingValue_of_Cov_eq_zero (Cov_eq_zero_of_Var_eq_zero genotype h0), Cov_const_right]
   have hres : breedingResidual phenotype (fun i => a + β * phenotype i) = 0 := by
     funext i
-    unfold breedingResidual breedingValue regressionSlope
+    unfold breedingResidual regressionResidual regressionFit regressionSlope
     simp only [Pi.sub_apply, Pi.zero_apply, 𝔼_affine, Cov_affine_right, Cov_self]
     field_simp [hVarP]
     ring
@@ -112,44 +117,33 @@ section MultiPredictor
 variable {κ : Type*} [Fintype κ]
 
 /-- Multi-predictor breeder's equation `R = S · h²` using `generalHeritability`. -/
-noncomputable def breedersEquation_multi (w : ι → ℝ) (x : κ → ι → ℝ) (phenotype : ι → ℝ)
-    (β : κ → ℝ) : ℝ :=
-  selectionDifferential w phenotype * generalHeritability x phenotype β
+noncomputable def breedersEquationMulti (w : ι → ℝ) (x : κ → ι → ℝ) (phenotype : ι → ℝ) : ℝ :=
+  selectionDifferential w phenotype * generalHeritability x phenotype
 
 /-- Exact multi-predictor Morrissey discrepancy between Robertson's theorem and the breeder's
-    equation under `IsNormalEquations x phenotype β`. -/
-theorem Cov_generalMultiBreedingValue_eq_heritability_mul_add (w : ι → ℝ) (x : κ → ι → ℝ)
-    (phenotype : ι → ℝ) (β : κ → ℝ) (hnorm : IsNormalEquations x phenotype β) :
-    Cov[w, generalMultiBreedingValue x phenotype β] =
-      generalHeritability x phenotype β * Cov[w, phenotype] +
-        Cov[breedingResidual phenotype w, generalMultiBreedingValue x phenotype β] := by
-  rcases eq_or_ne Var[phenotype] 0 with h0 | hVarP
-  · have hA0 : Var[generalMultiBreedingValue x phenotype β] = 0 := by
-      have hsplit := Var_eq_Var_generalMultiBreedingValue_add hnorm
-      linarith [Var_nonneg (generalMultiBreedingValue x phenotype β),
-        Var_nonneg (generalMultiBreedingResidual x phenotype β)]
-    have hc1 := Cov_eq_zero_of_Var_eq_zero w hA0
-    have hc2 := Cov_eq_zero_of_Var_eq_zero (breedingResidual phenotype w) hA0
-    simp [hc1, hc2, generalHeritability, h0]
-  · conv_lhs => arg 1; rw [← breedingValue_add_breedingResidual phenotype w]
-    rw [Cov_add_left]
-    congr 1
-    conv_lhs => arg 1; unfold breedingValue
-    rw [Cov_affine_left, Cov_sub_const_left, Cov_self_generalMultiBreedingValue hnorm]
-    unfold regressionSlope generalHeritability
-    rw [Cov_comm phenotype w]
-    field_simp [hVarP]
+    equation. -/
+theorem Cov_jointBreedingValue_eq_heritability_mul_add (w : ι → ℝ) (x : κ → ι → ℝ)
+    (phenotype : ι → ℝ) :
+    Cov[w, jointBreedingValue x phenotype] =
+      generalHeritability x phenotype * Cov[w, phenotype] +
+        Cov[breedingResidual phenotype w, jointBreedingValue x phenotype] :=
+  Cov_eq_heritability_mul_add_of_Cov_self (Cov_self_jointBreedingValue x phenotype) w
 
-/-- Deriving the multi-predictor breeder's equation from `robertsonTheorem_multi` when the
+/-- Deriving the multi-predictor breeder's equation from `robertsonTheoremMulti` when the
     fitness residual does not covary with the multi-predictor breeding value. -/
-theorem breedersEquation_multi_derivation (w : ι → ℝ) (x : κ → ι → ℝ) (phenotype : ι → ℝ)
-    (β : κ → ℝ) (hnorm : IsNormalEquations x phenotype β)
+theorem breedersEquationMulti_derivation (w : ι → ℝ) (x : κ → ι → ℝ) (phenotype : ι → ℝ)
     (h_unconfounded :
-      Cov[breedingResidual phenotype w, generalMultiBreedingValue x phenotype β] = 0) :
-    robertsonTheorem_multi w x phenotype β = breedersEquation_multi w x phenotype β := by
-  unfold robertsonTheorem_multi breedersEquation_multi selectionDifferential
-  rw [Cov_generalMultiBreedingValue_eq_heritability_mul_add w x phenotype β hnorm,
-    h_unconfounded, add_zero]
+      Cov[breedingResidual phenotype w, jointBreedingValue x phenotype] = 0) :
+    robertsonTheoremMulti w x phenotype = breedersEquationMulti w x phenotype := by
+  unfold robertsonTheoremMulti breedersEquationMulti selectionDifferential
+  rw [Cov_jointBreedingValue_eq_heritability_mul_add w x phenotype, h_unconfounded, add_zero]
   ring
+
+/-- The breeder's equation on one predictor is the multi-predictor equation on a family with that
+    single predictor. -/
+theorem breedersEquation_eq_breedersEquationMulti (w genotype phenotype : ι → ℝ) :
+    breedersEquation w genotype phenotype =
+      breedersEquationMulti w (fun _ : Unit => genotype) phenotype := by
+  rw [breedersEquation, breedersEquationMulti, heritability_eq_generalHeritability]
 
 end MultiPredictor

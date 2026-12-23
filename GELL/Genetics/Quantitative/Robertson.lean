@@ -1,6 +1,6 @@
 module
 
-public import GELL.Genetics.Quantitative.PriceTheorem
+public import GELL.Genetics.PriceTheorem
 public import GELL.Genetics.Quantitative.BreedingValue
 
 @[expose] public section
@@ -22,7 +22,7 @@ assuming `Cov[w, e] = 0`.
   (ed. R. C. Lewontin), Syracuse University Press, pp. 5–16.
 -/
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+variable {ι : Type*} [Fintype ι]
 
 /-- Robertson's phenotype-selection formula: `(1 / E[w]) * Cov[w, g]`.
     Algebraically valid for any `w : ι → ℝ` (collapsing to `0 = 0` in the derivations below when
@@ -30,7 +30,27 @@ variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteM
 noncomputable def robertsonTheorem (w x φ : ι → ℝ) : ℝ :=
   (1 / 𝔼[w]) * Cov[w, breedingValue x φ]
 
-omit [Nonempty ι] in
+/-- **Robertson's theorem for any transmitted part.** When a part `A` of the trait is
+    transmitted and the rest is not (`δ = -(φ - A)`), and the rest has mean zero, the Price
+    theorem is `Cov[w, A] / E[w]`. Breeding values on one or on several predictors are two such
+    parts. -/
+theorem priceTheorem_eq_cov_of_transmitted (w φ A δ : ι → ℝ) (hmean : 𝔼[φ - A] = 0)
+    (h_transmission : δ = -(φ - A)) :
+    priceTheorem w φ δ = (1 / 𝔼[w]) * Cov[w, A] := by
+  have hCov : Cov[w, φ] = Cov[w, A] + Cov[w, φ - A] := by
+    conv_lhs => rw [← add_sub_cancel A φ]
+    exact Cov_add_right w _ _
+  have hwδ : 𝔼[fun i => w i * δ i] = -Cov[w, φ - A] := by
+    have h_eq : (fun i => w i * δ i) = fun i => -(w i * (φ - A) i) := by
+      funext i
+      rw [h_transmission]
+      simp only [Pi.neg_apply, Pi.sub_apply]
+      ring
+    rw [h_eq, 𝔼_neg', Cov_eq_sub, hmean, mul_zero, sub_zero]
+  unfold priceTheorem
+  rw [hCov, hwδ]
+  ring
+
 /-- Derivation from the Price theorem when transmission bias cancels selection on the
     residual (`E[wδ] = -Cov[w, e]`). -/
 theorem robertsonTheorem_derivation_general (w x φ δ : ι → ℝ)
@@ -49,11 +69,9 @@ theorem robertsonTheorem_derivation_general (w x φ δ : ι → ℝ)
 theorem robertsonTheorem_derivation (w x φ δ : ι → ℝ)
     -- Only the additive part gets transmitted:
     (h_transmission : δ = -breedingResidual x φ) :
-    priceTheorem w φ δ = robertsonTheorem w x φ := by
-  refine robertsonTheorem_derivation_general w x φ δ ?_
-  have h_eq : (fun i => w i * δ i) = fun i => -(w i * breedingResidual x φ i) := by
-    funext i; simp [h_transmission]
-  rw [h_eq, 𝔼_neg', Cov_eq_sub, 𝔼_breedingResidual, mul_zero, sub_zero]
+    priceTheorem w φ δ = robertsonTheorem w x φ :=
+  priceTheorem_eq_cov_of_transmitted w φ (breedingValue x φ) δ (𝔼_breedingResidual x φ)
+    h_transmission
 
 /-- Robertson's equation with a uniform environmental shift `ΔE` between
     generations. -/
@@ -98,33 +116,23 @@ section MultiPredictor
 
 variable {κ : Type*} [Fintype κ]
 
-/-- Robertson's phenotype-selection formula for a multiple-regression breeding value `A`
-    (spanning arbitrary loci and alleles, including under linkage disequilibrium). Defined
-    algebraically for any weights `β`; with `IsNormalEquations x φ β`, `A` is the least-squares
-    breeding value. -/
-noncomputable def robertsonTheorem_multi (w : ι → ℝ) (x : κ → ι → ℝ) (φ : ι → ℝ)
-    (β : κ → ℝ) : ℝ :=
-  (1 / 𝔼[w]) * Cov[w, generalMultiBreedingValue x φ β]
+/-- Robertson's phenotype-selection formula with the breeding value on several predictors, which
+    can span any loci and alleles, in linkage disequilibrium or not. -/
+noncomputable def robertsonTheoremMulti (w : ι → ℝ) (x : κ → ι → ℝ) (φ : ι → ℝ) : ℝ :=
+  (1 / 𝔼[w]) * Cov[w, jointBreedingValue x φ]
 
-/-- Derivation of the multi-predictor Robertson theorem from the Price theorem when only the
-    linear genetic predictor is transmitted (`δ = -generalMultiBreedingResidual x φ β`). Holds
-    for any `β`, and gives the breeding-value covariance when `IsNormalEquations x φ β`. -/
-theorem robertsonTheorem_multi_derivation (w : ι → ℝ) (x : κ → ι → ℝ) (φ δ : ι → ℝ)
-    (β : κ → ℝ) (h_transmission : δ = -generalMultiBreedingResidual x φ β) :
-    priceTheorem w φ δ = robertsonTheorem_multi w x φ β := by
-  have hCov : Cov[w, φ] =
-      Cov[w, generalMultiBreedingValue x φ β] + Cov[w, generalMultiBreedingResidual x φ β] := by
-    have hsplit : generalMultiBreedingValue x φ β + generalMultiBreedingResidual x φ β = φ :=
-      add_sub_cancel _ _
-    conv_lhs => rw [← hsplit]
-    exact Cov_add_right w _ _
-  have hwδ : 𝔼[fun i => w i * δ i] = -Cov[w, generalMultiBreedingResidual x φ β] := by
-    have h_eq : (fun i => w i * δ i) =
-        fun i => -(w i * generalMultiBreedingResidual x φ β i) := by
-      funext i; simp [h_transmission]
-    rw [h_eq, 𝔼_neg', Cov_eq_sub, 𝔼_generalMultiBreedingResidual, mul_zero, sub_zero]
-  unfold priceTheorem robertsonTheorem_multi
-  rw [hCov, hwδ]
-  ring
+/-- Derivation from the Price theorem when only the breeding value on the predictors is
+    transmitted (`δ = -jointBreedingResidual x φ`). -/
+theorem robertsonTheoremMulti_derivation (w : ι → ℝ) (x : κ → ι → ℝ) (φ δ : ι → ℝ)
+    (h_transmission : δ = -jointBreedingResidual x φ) :
+    priceTheorem w φ δ = robertsonTheoremMulti w x φ :=
+  priceTheorem_eq_cov_of_transmitted w φ (jointBreedingValue x φ) δ
+    (𝔼_multipleRegressionResidual x φ) h_transmission
+
+/-- Robertson's theorem on one predictor is the multi-predictor theorem on a family with that
+    single predictor. -/
+theorem robertsonTheorem_eq_robertsonTheoremMulti (w x φ : ι → ℝ) :
+    robertsonTheorem w x φ = robertsonTheoremMulti w (fun _ : Unit => x) φ := by
+  rw [robertsonTheorem, robertsonTheoremMulti, breedingValue_eq_jointBreedingValue]
 
 end MultiPredictor

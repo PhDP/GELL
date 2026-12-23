@@ -1,14 +1,8 @@
 module
 
-public import Mathlib.Basic.Real.Basic
-public import Mathlib.Data.Fintype.BigOperators
-public import Mathlib.Algebra.BigOperators.Ring.Finset
-public import Mathlib.Algebra.Order.BigOperators.Group.Finset
 public import Mathlib.Tactic.Ring
 public import Mathlib.Tactic.Linarith
-public import GELL.Genetics.Genotype
-public import GELL.Genetics.Population.AlleleFreq
-public import GELL.Mathematics.PopStatistics
+public import GELL.Genetics.Gametes
 
 @[expose] public section
 
@@ -19,11 +13,19 @@ Under random mating and Mendelian segregation at an autosomal locus (no selectio
 migration, or drift), genotype frequencies equal products of allele frequencies (Hardy 1908;
 Weinberg 1908).
 
-This module has the actual formula (`hardyWeinberg`) but also its one-generation derivation
-for a shared gamete pool (`randomMatingNext_eq_hardyWeinberg`), the two-sex case that reaches
-equilibrium in 2 generations after an `F₁` heterozygote excess (Robertson 1965), expected and observed
-heterozygosity, and Wright's `F_IS` (Wright 1951, 1965; multi-locus ratio of sums following Nei
-1977 and Weir & Cockerham 1984).
+Genotype distributions are finite distributions (`GenotypeFreq`), and those of zygotes are built
+from what makes them. Two gametes drawn independently from two pools unite (`twoSexZygotes`);
+Hardy–Weinberg proportions are the case of a single pool (`hardyWeinberg`), with frequencies
+`p²` and `2pq` (`hardyWeinberg_mk`). The offspring of two genotypes are the zygotes of their
+gametes (`mendelianSegregation`), and one generation of random mating averages them over the
+matings (`randomMatingNext`): it gives Hardy–Weinberg proportions at the allele frequencies of
+the parents (`randomMatingNext_eq_hardyWeinberg`). When the two sexes differ, equilibrium takes
+two generations, after an `F₁` heterozygote excess (Robertson 1965).
+
+The module also has expected and observed heterozygosity, and Wright's `F_IS` (Wright 1951, 1965;
+multi-locus ratio of sums following Nei 1977 and Weir & Cockerham 1984). The inbred distribution
+with coefficient `F` has `F_IS = F` (`inbreedingCoeffDist_inbredDist`), and a finite population
+has its own genotype distribution (`genotypeFreqOfPop`), allele frequencies and `F_IS`.
 
 ## References
 
@@ -43,259 +45,173 @@ heterozygosity, and Wright's `F_IS` (Wright 1951, 1965; multi-locus ratio of sum
 
 variable {l : Locus}
 
-/-! ## The formula -/
+/-- The distribution of diploid genotypes at a locus, such as that of a population or of the
+    zygotes of one generation: a finite distribution over the genotypes. -/
+abbrev GenotypeFreq (l : Locus) := FreqDist (DiploidGenotype l)
 
-/-- The Hardy–Weinberg genotype frequencies for allele frequencies `p`:
-    `p a ^ 2` for the homozygote `aa`, and `2 * p a * p b` for the heterozygote `ab`.
+/-! ## The random union of gametes -/
 
-    Stated through `Sym2.lift` because a genotype is an unordered pair: the two arguments
-    may be swapped without changing the answer, which is what the lifted function's
-    symmetry proof records (see *Genotype.lean*). -/
-noncomputable def hardyWeinberg (p : AlleleFreq l) : DiploidGenotype l → ℝ :=
-  Sym2.lift ⟨fun a b => (if a = b then 1 else 2) * (p.freq a * p.freq b), by
-    intro a b
-    dsimp only
-    rcases eq_or_ne a b with h | h
-    · rw [h]
-    · rw [ite_eq_right h, ite_eq_right h.symm]; ring⟩
+/-- The zygotes formed by the random union of gametes from two pools, such as those of the males
+    (`pm`) and of the females (`pf`): one gamete is drawn from each, independently. -/
+def twoSexZygotes (pm pf : AlleleFreq l) : GenotypeFreq l :=
+  (pm.prod pf).map fun ab => DiploidGenotype.mk ab.1 ab.2
 
+/-- Averaging any quantity over the zygotes is averaging it over the pairs of gametes that make
+    them. -/
+theorem expect_twoSexZygotes (pm pf : AlleleFreq l) (x : DiploidGenotype l → ℝ) :
+    (twoSexZygotes pm pf).expect x =
+      pm.expect fun a => pf.expect fun b => x (DiploidGenotype.mk a b) := by
+  rw [twoSexZygotes, FreqDist.expect_map, FreqDist.expect_prod]
+
+/-- The frequencies of the zygotes: `p_m(a) p_f(a)` for homozygotes, and
+    `p_m(a) p_f(b) + p_m(b) p_f(a)` for heterozygotes. -/
+theorem twoSexZygotes_mk (pm pf : AlleleFreq l) (a b : Allele l) :
+    twoSexZygotes pm pf (DiploidGenotype.mk a b) =
+      if a = b then pm.freq a * pf.freq a else pm.freq a * pf.freq b + pm.freq b * pf.freq a := by
+  -- Two alleles make this genotype in one order, or in either when they differ.
+  have hind : ∀ x y : Allele l,
+      (if DiploidGenotype.mk x y = DiploidGenotype.mk a b then (1 : ℝ) else 0) =
+        if a = b then (if x = a then 1 else 0) * if y = a then 1 else 0
+        else (if x = a then 1 else 0) * (if y = b then 1 else 0) +
+          (if x = b then 1 else 0) * if y = a then 1 else 0 := by
+    intro x y
+    simp only [DiploidGenotype.mk_eq_mk_iff]
+    by_cases hab : a = b
+    · subst hab
+      by_cases hx : x = a <;> simp [hx]
+    · by_cases hx : x = a
+      · subst hx
+        simp [hab]
+      · by_cases hx' : x = b
+        · subst hx'
+          simp [hx, hab]
+        · simp [hx, hx']
+  rw [← FreqDist.expect_ite_eq, expect_twoSexZygotes]
+  simp only [hind]
+  split_ifs with hab
+  · exact FreqDist.expect_ite_mul_ite pm pf a a
+  · simp only [FreqDist.expect_add, FreqDist.expect_ite_mul_ite]
+
+/-- **Hardy–Weinberg proportions**: the zygotes formed by the random union of gametes from one
+    pool with allele frequencies `p`. The homozygote `aa` has frequency `p a ^ 2`, and the
+    heterozygote `ab` has frequency `2 * p a * p b` (`hardyWeinberg_mk`). -/
+def hardyWeinberg (p : AlleleFreq l) : GenotypeFreq l := twoSexZygotes p p
+
+/-- The Hardy–Weinberg frequency of the genotype made of alleles `a` and `b`. -/
 @[simp] theorem hardyWeinberg_mk (p : AlleleFreq l) (a b : Allele l) :
-    hardyWeinberg p (DiploidGenotype.mk a b) = (if a = b then 1 else 2) * (p.freq a * p.freq b) := rfl
+    hardyWeinberg p (DiploidGenotype.mk a b) =
+      (if a = b then 1 else 2) * (p.freq a * p.freq b) := by
+  rw [hardyWeinberg, twoSexZygotes_mk]
+  split_ifs with h
+  · rw [h, one_mul]
+  · ring
 
 /-- A homozygote gets `p a ^ 2`. -/
-@[simp] theorem hardyWeinberg_homozygous (p : AlleleFreq l) (a : Allele l) :
-    hardyWeinberg p (DiploidGenotype.mk a a) = p.freq a ^ 2 := by simp; ring
+theorem hardyWeinberg_homozygous (p : AlleleFreq l) (a : Allele l) :
+    hardyWeinberg p (DiploidGenotype.mk a a) = p.freq a ^ 2 := by
+  rw [hardyWeinberg_mk, ite_eq_left rfl, one_mul, sq]
 
 /-- A heterozygote gets `2 * p a * p b`. -/
 theorem hardyWeinberg_heterozygous (p : AlleleFreq l) {a b : Allele l} (h : a ≠ b) :
     hardyWeinberg p (DiploidGenotype.mk a b) = 2 * p.freq a * p.freq b := by
-  rw [hardyWeinberg_mk, ite_eq_right h]; ring
+  rw [hardyWeinberg_mk, ite_eq_right h, mul_assoc]
 
-/-- Diploid genotype frequencies are never negative. -/
-theorem hardyWeinberg_nonneg (p : AlleleFreq l) (g : DiploidGenotype l) : 0 ≤ hardyWeinberg p g := by
-  induction g using DiploidGenotype.ind with
-  | h a b =>
-    rw [hardyWeinberg_mk]
-    have h2 : (0 : ℝ) ≤ (if a = b then (1 : ℝ) else 2) := by split <;> norm_num
-    exact mul_nonneg h2 (mul_nonneg (p.nonneg a) (p.nonneg b))
+/-- Averaging any quantity over Hardy–Weinberg proportions is averaging it over two gametes drawn
+    independently from the pool. -/
+theorem expect_hardyWeinberg (p : AlleleFreq l) (x : DiploidGenotype l → ℝ) :
+    (hardyWeinberg p).expect x =
+      p.expect fun a => p.expect fun b => x (DiploidGenotype.mk a b) :=
+  expect_twoSexZygotes p p x
 
-/-! ## Two-sex gamete pairing (`F₁` zygotes) and random union of gametes -/
-
-/-- Midpoint gamete pool `(p_m + p_f) / 2` inherited equally by autosomal `F₁` sons and daughters. -/
-noncomputable def AlleleFreq.midpoint (pm pf : AlleleFreq l) : AlleleFreq l where
-  freq a := (pm.freq a + pf.freq a) / 2
-  nonneg a := by linarith [pm.nonneg a, pf.nonneg a]
-  total := by
-    simp_rw [add_div, Finset.sum_add_distrib, ← Finset.sum_div, pm.total, pf.total]
-    norm_num
-
-/-- `F₁` zygote distribution formed by pairing male gametes `pm` with female gametes `pf`:
-    `p_m(a) p_f(a)` for homozygotes and `p_m(a) p_f(b) + p_m(b) p_f(a)` for heterozygotes. -/
-noncomputable def twoSexZygotes (pm pf : AlleleFreq l) : DiploidGenotype l → ℝ :=
-  Sym2.lift ⟨fun a b =>
-    if a = b then pm.freq a * pf.freq a else pm.freq a * pf.freq b + pm.freq b * pf.freq a, by
-      intro a b
-      dsimp only
-      rcases eq_or_ne a b with rfl | hab
-      · rfl
-      · rw [ite_eq_right hab, ite_eq_right hab.symm]; ring⟩
-
-/-- When male and female gamete pools agree, `twoSexZygotes p p` is `hardyWeinberg p`. -/
-@[simp] theorem twoSexZygotes_self (p : AlleleFreq l) (g : DiploidGenotype l) :
-    twoSexZygotes p p g = hardyWeinberg p g := by
-  induction g using DiploidGenotype.ind with
-  | h a b =>
-    change (if a = b then p.freq a * p.freq a else p.freq a * p.freq b + p.freq b * p.freq a) = _
-    rw [hardyWeinberg_mk]
-    split_ifs with h
-    · subst h; ring
-    · ring
-
-theorem twoSexZygotes_eq_randomUnion (pm pf : AlleleFreq l) (g : DiploidGenotype l) :
-    ∑ ab ∈ Finset.univ.filter (fun ab : Allele l × Allele l => DiploidGenotype.mk ab.1 ab.2 = g),
-      pm.freq ab.1 * pf.freq ab.2 = twoSexZygotes pm pf g := by
-  induction g using DiploidGenotype.ind with
-  | h a b =>
-    rcases eq_or_ne a b with rfl | hab
-    · have hset : (Finset.univ.filter
-          (fun ab : Allele l × Allele l => DiploidGenotype.mk ab.1 ab.2 = DiploidGenotype.mk a a))
-          = {(a, a)} := by
-        ext ⟨x, y⟩
-        simp only [Finset.mem_filter, Finset.mem_univ, true_and, Finset.mem_singleton,
-          DiploidGenotype.mk_eq_mk_iff, Prod.mk.injEq]
-        tauto
-      rw [hset, Finset.sum_singleton]
-      change pm.freq a * pf.freq a = (if a = a then _ else _)
-      simp
-    · have hset : (Finset.univ.filter
-          (fun ab : Allele l × Allele l => DiploidGenotype.mk ab.1 ab.2 = DiploidGenotype.mk a b))
-          = {(a, b), (b, a)} := by
-        ext ⟨x, y⟩
-        simp only [Finset.mem_filter, Finset.mem_univ, true_and, Finset.mem_insert,
-          Finset.mem_singleton, DiploidGenotype.mk_eq_mk_iff, Prod.mk.injEq]
-      have hne : ((a, b) : Allele l × Allele l) ≠ (b, a) := fun hcon => hab (congrArg Prod.fst hcon)
-      rw [hset, Finset.sum_pair hne]
-      change _ = (if a = b then _ else _)
-      rw [ite_eq_right hab]
-
-theorem twoSexZygotes_nonneg (pm pf : AlleleFreq l) (g : DiploidGenotype l) :
-    0 ≤ twoSexZygotes pm pf g := by
-  rw [← twoSexZygotes_eq_randomUnion]
-  exact Finset.sum_nonneg fun ab _ => mul_nonneg (pm.nonneg ab.1) (pf.nonneg ab.2)
-
-theorem sum_mul_twoSexZygotes (pm pf : AlleleFreq l) (F : DiploidGenotype l → ℝ) :
-    ∑ g, F g * twoSexZygotes pm pf g =
-      ∑ ab : Allele l × Allele l,
-        F (DiploidGenotype.mk ab.1 ab.2) * (pm.freq ab.1 * pf.freq ab.2) := by
-  rw [← Finset.sum_fiberwise Finset.univ
-    (fun ab : Allele l × Allele l => DiploidGenotype.mk ab.1 ab.2)
-    (fun ab => F (DiploidGenotype.mk ab.1 ab.2) * (pm.freq ab.1 * pf.freq ab.2))]
-  refine Finset.sum_congr rfl fun g _ => ?_
-  rw [← twoSexZygotes_eq_randomUnion pm pf g, Finset.mul_sum]
-  refine Finset.sum_congr rfl fun ab hab => ?_
-  rw [(Finset.mem_filter.1 hab).2]
-
-theorem twoSexZygotes_sum_eq_one (pm pf : AlleleFreq l) : ∑ g, twoSexZygotes pm pf g = 1 := by
-  have h := sum_mul_twoSexZygotes pm pf (fun _ => 1)
-  simp only [one_mul] at h
-  rw [h, Fintype.sum_prod_type, ← Fintype.sum_mul_sum, pm.total, pf.total, mul_one]
-
-/-- Allele frequencies of `twoSexZygotes pm pf` equal the midpoint `(p_m + p_f) / 2`. -/
-theorem alleleFreq_of_twoSexZygotes (pm pf : AlleleFreq l) (a : Allele l) :
-    ∑ g, (DiploidGenotype.dose a g : ℝ) / 2 * twoSexZygotes pm pf g =
-      (pm.freq a + pf.freq a) / 2 := by
-  rw [sum_mul_twoSexZygotes, Fintype.sum_prod_type]
-  simp_rw [DiploidGenotype.dose_mk, Nat.cast_add, Nat.cast_ite, Nat.cast_one, Nat.cast_zero,
-    add_div, add_mul, Finset.sum_add_distrib, ite_div, zero_div, ite_mul, zero_mul]
-  have h1 : (∑ x : Allele l, ∑ y : Allele l,
-      if x = a then 1 / 2 * (pm.freq x * pf.freq y) else 0) = pm.freq a / 2 := by
-    have hx : ∀ x : Allele l,
-        (∑ y : Allele l, if x = a then 1 / 2 * (pm.freq x * pf.freq y) else 0) =
-          if x = a then 1 / 2 * pm.freq x else 0 := fun x => by
-      by_cases h : x = a
-      · subst h
-        simp only [↓reduceIte]
-        simp_rw [← mul_assoc, ← Finset.mul_sum, pf.total, mul_one]
-      · simp [h]
-    simp_rw [hx, Fintype.sum_ite_eq' a (fun x => 1 / 2 * pm.freq x)]
-    ring
-  have h2 : (∑ x : Allele l, ∑ y : Allele l,
-      if y = a then 1 / 2 * (pm.freq x * pf.freq y) else 0) = pf.freq a / 2 := by
-    simp_rw [Fintype.sum_ite_eq' a (fun y => 1 / 2 * (pm.freq _ * pf.freq y)),
-      show ∀ x : Allele l, 1 / 2 * (pm.freq x * pf.freq a) = pm.freq x * (pf.freq a / 2) from
-        fun _ => by ring, ← Finset.sum_mul, pm.total, one_mul]
-  linarith
-
-/-- Hardy–Weinberg frequency = total weight of the ordered gamete pairs giving that genotype. -/
-theorem hardyWeinberg_eq_randomUnion (p : AlleleFreq l) (g : DiploidGenotype l) :
-    ∑ ab ∈ Finset.univ.filter (fun ab : Allele l × Allele l => DiploidGenotype.mk ab.1 ab.2 = g),
-      p.freq ab.1 * p.freq ab.2 = hardyWeinberg p g := by
-  rw [← twoSexZygotes_self p g]
-  exact twoSexZygotes_eq_randomUnion p p g
-
-/-- Averaging any quantity `F` over the Hardy–Weinberg genotype distribution is the same as
-    averaging it over independently drawn pairs of gametes. Every sum below is an instance
-    of this with a different `F`. -/
-theorem sum_mul_hardyWeinberg (p : AlleleFreq l) (F : DiploidGenotype l → ℝ) :
-    ∑ g, F g * hardyWeinberg p g
-      = ∑ ab : Allele l × Allele l, F (DiploidGenotype.mk ab.1 ab.2) * (p.freq ab.1 * p.freq ab.2) := by
-  simp_rw [← twoSexZygotes_self p]
-  exact sum_mul_twoSexZygotes p p F
-
-/-! ## Consequences -/
-
-/-- The Hardy–Weinberg genotype frequencies are a distribution and thus they sum to 1. -/
-theorem hardyWeinberg_sum_eq_one (p : AlleleFreq l) : ∑ g, hardyWeinberg p g = 1 := by
-  simp_rw [← twoSexZygotes_self p]
-  exact twoSexZygotes_sum_eq_one p p
-
-/-- Hardy–Weinberg preserves allele frequencies: counting allele `a` across the genotype
-    distribution (each diploid contributing `dose / 2`) gives back `p a`. -/
-theorem alleleFreq_of_hardyWeinberg (p : AlleleFreq l) (a : Allele l) :
-    ∑ g, (DiploidGenotype.dose a g : ℝ) / 2 * hardyWeinberg p g = p.freq a := by
-  simp_rw [← twoSexZygotes_self p]
-  rw [alleleFreq_of_twoSexZygotes p p a]
-  ring
-
-/-! ## Extracting allele frequencies & the dynamical Hardy–Weinberg theorem -/
+/-! ## The gamete pool of a population -/
 
 /-- The allele frequencies of *any* diploid genotype distribution `P`, which are those of its
     gamete pool under fair segregation and equal fertility (with fertility selection or meiotic
     drive the two differ; see `diploidGeneSelection_gameteShare`). -/
-noncomputable def alleleFreqOfDist (P : DiploidGenotype l → ℝ)
-    (hP0 : ∀ g, 0 ≤ P g) (hP1 : ∑ g, P g = 1) : AlleleFreq l where
-  freq a := ∑ g, (DiploidGenotype.dose a g : ℝ) / 2 * P g
-  nonneg a := Finset.sum_nonneg fun g _ => mul_nonneg (by positivity) (hP0 g)
-  total := by
-    rw [Finset.sum_comm]
-    have hdose : ∀ g : DiploidGenotype l,
-        (∑ a : Allele l, (DiploidGenotype.dose a g : ℝ) / 2 * P g) = P g := fun g => by
-      simp_rw [div_mul_eq_mul_div, ← Finset.sum_div, ← Finset.sum_mul]
-      have h2 : (∑ a : Allele l, (DiploidGenotype.dose a g : ℝ)) = 2 := by
-        exact_mod_cast DiploidGenotype.sum_dose g
-      rw [h2]; ring
-    simp_rw [hdose]
-    exact hP1
+noncomputable def alleleFreqOfDist (P : GenotypeFreq l) : AlleleFreq l :=
+  P.pool DiploidGenotype.gametes
 
+/-- Averaging over the gamete pool is averaging, over the genotypes, the averages over their
+    gametes. -/
+theorem expect_alleleFreqOfDist (P : GenotypeFreq l) (v : Allele l → ℝ) :
+    (alleleFreqOfDist P).expect v = P.expect fun g => g.gametes.expect v :=
+  FreqDist.expect_pool P _ v
+
+/-- The frequency of an allele in a genotype distribution: half its mean dose. -/
+theorem alleleFreqOfDist_freq (P : GenotypeFreq l) (a : Allele l) :
+    (alleleFreqOfDist P).freq a = P.expect fun g => (DiploidGenotype.dose a g : ℝ) / 2 := by
+  simp only [← DiploidGenotype.gametes_freq]
+  rfl
+
+/-- **Random union conserves allele frequencies.** The allele frequencies of the zygotes are the
+    means of those of the two pools of gametes. -/
+theorem alleleFreqOfDist_twoSexZygotes (pm pf : AlleleFreq l) :
+    alleleFreqOfDist (twoSexZygotes pm pf) = FreqDist.midpoint pm pf := by
+  refine FreqDist.ext_expect fun v => ?_
+  simp only [expect_alleleFreqOfDist, expect_twoSexZygotes, DiploidGenotype.expect_gametes_mk,
+    FreqDist.expect_div_const, FreqDist.expect_add, FreqDist.expect_const,
+    FreqDist.expect_midpoint]
+
+/-- The allele frequencies of Hardy–Weinberg proportions are those they were built from. -/
 @[simp] theorem alleleFreqOfDist_hardyWeinberg (p : AlleleFreq l) :
-    alleleFreqOfDist (hardyWeinberg p) (hardyWeinberg_nonneg p) (hardyWeinberg_sum_eq_one p) = p := by
-  ext a
-  exact alleleFreq_of_hardyWeinberg p a
+    alleleFreqOfDist (hardyWeinberg p) = p := by
+  rw [hardyWeinberg, alleleFreqOfDist_twoSexZygotes, FreqDist.midpoint_self]
 
-/-- Mendelian segregation from diploid parents `g₁` and `g₂` into offspring genotype `g`: each
-    parent independently transmits each of its two allele copies with probability `1/2`. -/
-noncomputable def mendelianSegregation (g₁ g₂ g : DiploidGenotype l) : ℝ :=
-  ∑ ab ∈ Finset.univ.filter (fun ab : Allele l × Allele l => DiploidGenotype.mk ab.1 ab.2 = g),
-    ((DiploidGenotype.dose ab.1 g₁ : ℝ) / 2) * ((DiploidGenotype.dose ab.2 g₂ : ℝ) / 2)
+/-! ## One generation of random mating -/
 
-/-- One generation of random mating across a diploid genotype distribution `P`. -/
-noncomputable def randomMatingNext (P : DiploidGenotype l → ℝ) (g : DiploidGenotype l) : ℝ :=
-  ∑ g₁, ∑ g₂, P g₁ * P g₂ * mendelianSegregation g₁ g₂ g
+/-- The offspring of two diploid parents: the zygotes formed by a gamete of each, under Mendel's
+    first law. -/
+noncomputable def mendelianSegregation (g₁ g₂ : DiploidGenotype l) : GenotypeFreq l :=
+  twoSexZygotes g₁.gametes g₂.gametes
+
+/-- One generation of autosomal random mating between males with the genotype distribution `Pm` and
+    females with the genotype distribution `Pf`: a mating is drawn at random, then an offspring of
+    that mating. -/
+noncomputable def twoSexRandomMatingNext (Pm Pf : GenotypeFreq l) : GenotypeFreq l :=
+  (Pm.prod Pf).pool fun g => mendelianSegregation g.1 g.2
+
+/-- The frequency of a genotype among the offspring: the matings that produce it, weighted by
+    Mendelian segregation. -/
+theorem twoSexRandomMatingNext_apply (Pm Pf : GenotypeFreq l) (g : DiploidGenotype l) :
+    twoSexRandomMatingNext Pm Pf g = ∑ gm, ∑ gf, Pm gm * Pf gf * mendelianSegregation gm gf g := by
+  show ∑ x, (Pm.prod Pf) x * _ = _
+  simp only [FreqDist.prod_prob, Fintype.sum_prod_type]
+
+/-- Random mating with Mendelian segregation is the random union of the gamete pools of the two
+    sexes. -/
+theorem twoSexRandomMatingNext_eq (Pm Pf : GenotypeFreq l) :
+    twoSexRandomMatingNext Pm Pf =
+      twoSexZygotes (alleleFreqOfDist Pm) (alleleFreqOfDist Pf) := by
+  refine FreqDist.ext_expect fun x => ?_
+  simp only [twoSexRandomMatingNext, FreqDist.expect_pool, FreqDist.expect_prod,
+    mendelianSegregation, expect_twoSexZygotes, expect_alleleFreqOfDist]
+  congr 1
+  funext g
+  rw [FreqDist.expect_comm]
+
+/-- One generation of random mating across a diploid genotype distribution `P`: two-sex random
+    mating in which both sexes have the genotype frequencies `P`. -/
+noncomputable def randomMatingNext (P : GenotypeFreq l) : GenotypeFreq l :=
+  twoSexRandomMatingNext P P
 
 /-- One generation of random mating with Mendelian segregation produces Hardy–Weinberg proportions
-    (autosomal locus, infinite population, same allele frequencies in both sexes). -/
-theorem randomMatingNext_eq_hardyWeinberg (P : DiploidGenotype l → ℝ)
-    (hP0 : ∀ g, 0 ≤ P g) (hP1 : ∑ g, P g = 1) (g : DiploidGenotype l) :
-    randomMatingNext P g = hardyWeinberg (alleleFreqOfDist P hP0 hP1) g := by
-  set p := alleleFreqOfDist P hP0 hP1
-  rw [← hardyWeinberg_eq_randomUnion p g]
-  unfold randomMatingNext mendelianSegregation
-  simp_rw [Finset.mul_sum]
-  rw [Finset.sum_comm]
-  conv_lhs => arg 2; ext g₁; rw [Finset.sum_comm]
-  rw [Finset.sum_comm]
-  refine Finset.sum_congr rfl fun ab _ => ?_
-  rw [Finset.sum_comm]
-  have hfact : (∑ x : DiploidGenotype l, ∑ y : DiploidGenotype l,
-      P x * P y * ((DiploidGenotype.dose ab.1 x : ℝ) / 2 * ((DiploidGenotype.dose ab.2 y : ℝ) / 2)))
-      = (∑ x, (DiploidGenotype.dose ab.1 x : ℝ) / 2 * P x) *
-          (∑ y, (DiploidGenotype.dose ab.2 y : ℝ) / 2 * P y) := by
-    rw [Finset.sum_mul]
-    refine Finset.sum_congr rfl fun x _ => ?_
-    rw [Finset.mul_sum]
-    exact Finset.sum_congr rfl fun y _ => by ring
-  exact hfact
+    (autosomal locus, infinite population, same allele frequencies in both sexes). It is the
+    two-sex case with the same gamete pool in both sexes. -/
+theorem randomMatingNext_eq_hardyWeinberg (P : GenotypeFreq l) :
+    randomMatingNext P = hardyWeinberg (alleleFreqOfDist P) :=
+  twoSexRandomMatingNext_eq P P
 
 /-- Random mating preserves allele frequencies from one generation to the next. -/
-theorem alleleFreqOfDist_randomMatingNext (P : DiploidGenotype l → ℝ)
-    (hP0 : ∀ g, 0 ≤ P g) (hP1 : ∑ g, P g = 1) :
-    alleleFreqOfDist (randomMatingNext P)
-      (fun g => by rw [randomMatingNext_eq_hardyWeinberg P hP0 hP1]; exact hardyWeinberg_nonneg _ g)
-      (by simp_rw [randomMatingNext_eq_hardyWeinberg P hP0 hP1]; exact hardyWeinberg_sum_eq_one _)
-      = alleleFreqOfDist P hP0 hP1 := by
-  ext a
-  simp_rw [alleleFreqOfDist, randomMatingNext_eq_hardyWeinberg P hP0 hP1]
-  exact alleleFreq_of_hardyWeinberg _ a
+theorem alleleFreqOfDist_randomMatingNext (P : GenotypeFreq l) :
+    alleleFreqOfDist (randomMatingNext P) = alleleFreqOfDist P := by
+  rw [randomMatingNext_eq_hardyWeinberg, alleleFreqOfDist_hardyWeinberg]
 
 /-- Once reached in generation 1, Hardy–Weinberg proportions remain invariant under subsequent
     generations of random mating. -/
-theorem randomMatingNext_idem (P : DiploidGenotype l → ℝ)
-    (hP0 : ∀ g, 0 ≤ P g) (hP1 : ∑ g, P g = 1) (g : DiploidGenotype l) :
-    randomMatingNext (randomMatingNext P) g = randomMatingNext P g := by
-  have heq : randomMatingNext P = hardyWeinberg (alleleFreqOfDist P hP0 hP1) :=
-    funext (randomMatingNext_eq_hardyWeinberg P hP0 hP1)
-  rw [heq, randomMatingNext_eq_hardyWeinberg _ (hardyWeinberg_nonneg _)
-    (hardyWeinberg_sum_eq_one _), alleleFreqOfDist_hardyWeinberg]
+theorem randomMatingNext_idem (P : GenotypeFreq l) :
+    randomMatingNext (randomMatingNext P) = randomMatingNext P := by
+  rw [randomMatingNext_eq_hardyWeinberg (randomMatingNext P), alleleFreqOfDist_randomMatingNext,
+    ← randomMatingNext_eq_hardyWeinberg]
 
 /-! ### Two-sex autosomal random mating: heterozygote excess in `F₁`, Hardy–Weinberg in `F₂` -/
 
@@ -303,55 +219,44 @@ theorem randomMatingNext_idem (P : DiploidGenotype l → ℝ)
     `p_m(a) p_f(a) = ((p_m(a) + p_f(a))/2)² - ((p_m(a) - p_f(a))/2)²`. -/
 theorem twoSexZygotes_homozygous (pm pf : AlleleFreq l) (a : Allele l) :
     twoSexZygotes pm pf (DiploidGenotype.mk a a) =
-      (AlleleFreq.midpoint pm pf).freq a ^ 2 - ((pm.freq a - pf.freq a) / 2) ^ 2 := by
-  change (if a = a then pm.freq a * pf.freq a else _) = _
-  simp only [↓reduceIte, AlleleFreq.midpoint]
+      (FreqDist.midpoint pm pf) a ^ 2 - ((pm.freq a - pf.freq a) / 2) ^ 2 := by
+  rw [twoSexZygotes_mk, ite_eq_left rfl, FreqDist.midpoint_prob]
   ring
-
-/-- One generation of autosomal random mating between male genotype distribution `Pm` and female
-    genotype distribution `Pf`. -/
-noncomputable def twoSexRandomMatingNext (Pm Pf : DiploidGenotype l → ℝ)
-    (g : DiploidGenotype l) : ℝ :=
-  ∑ gm, ∑ gf, Pm gm * Pf gf * mendelianSegregation gm gf g
-
-theorem twoSexRandomMatingNext_eq (Pm Pf : DiploidGenotype l → ℝ)
-    (hPm0 : ∀ g, 0 ≤ Pm g) (hPm1 : ∑ g, Pm g = 1)
-    (hPf0 : ∀ g, 0 ≤ Pf g) (hPf1 : ∑ g, Pf g = 1) (g : DiploidGenotype l) :
-    twoSexRandomMatingNext Pm Pf g =
-      twoSexZygotes (alleleFreqOfDist Pm hPm0 hPm1) (alleleFreqOfDist Pf hPf0 hPf1) g := by
-  rw [← twoSexZygotes_eq_randomUnion]
-  unfold twoSexRandomMatingNext mendelianSegregation
-  simp_rw [Finset.mul_sum]
-  rw [Finset.sum_comm]
-  conv_lhs => arg 2; ext gm; rw [Finset.sum_comm]
-  rw [Finset.sum_comm]
-  refine Finset.sum_congr rfl fun ab _ => ?_
-  simp only [alleleFreqOfDist]
-  rw [Finset.sum_comm, Finset.sum_mul]
-  refine Finset.sum_congr rfl fun gm _ => ?_
-  rw [Finset.mul_sum]
-  exact Finset.sum_congr rfl fun gf _ => by ring
-
-/-- Autosomal `F₁` offspring equalize male and female allele frequencies to `(p_m + p_f) / 2`.
-    (At an X-linked locus, `twoSexZygotes pm pf` still gives the daughters' genotype distribution
-    and allele frequency, but sons are hemizygous and inherit only `pf`, so the sexes do not
-    equalize in one generation and instead approach equilibrium in damped oscillations.) -/
-theorem alleleFreqOfDist_twoSexZygotes (pm pf : AlleleFreq l) :
-    alleleFreqOfDist (twoSexZygotes pm pf) (twoSexZygotes_nonneg pm pf)
-      (twoSexZygotes_sum_eq_one pm pf) = AlleleFreq.midpoint pm pf := by
-  ext a
-  exact alleleFreq_of_twoSexZygotes pm pf a
 
 /-- With unequal initial allele frequencies between sexes, random mating at an autosomal locus
     reaches Hardy–Weinberg proportions in generation 2 at the midpoint frequencies
-    `(p_m + p_f) / 2` (this relies on both sexes sharing `twoSexZygotes pm pf` in `F₁`, which
-    fails at an X-linked locus; see `alleleFreqOfDist_twoSexZygotes`). -/
-theorem twoSex_generation2_eq_hardyWeinberg (pm pf : AlleleFreq l)
-    (g : DiploidGenotype l) :
-    randomMatingNext (twoSexZygotes pm pf) g =
-      hardyWeinberg (AlleleFreq.midpoint pm pf) g := by
-  rw [randomMatingNext_eq_hardyWeinberg _ (twoSexZygotes_nonneg pm pf)
-    (twoSexZygotes_sum_eq_one pm pf), alleleFreqOfDist_twoSexZygotes]
+    `(p_m + p_f) / 2`, because sons and daughters share the genotype distribution
+    `twoSexZygotes pm pf` in `F₁`. At an X-linked locus, `twoSexZygotes pm pf` still gives the
+    daughters, but sons are hemizygous and inherit from their mothers only, so that the sexes do
+    not equalize in one generation and approach equilibrium in damped oscillations. -/
+theorem twoSex_generation2_eq_hardyWeinberg (pm pf : AlleleFreq l) :
+    randomMatingNext (twoSexZygotes pm pf) = hardyWeinberg (FreqDist.midpoint pm pf) := by
+  rw [randomMatingNext_eq_hardyWeinberg, alleleFreqOfDist_twoSexZygotes]
+
+/-! ### Heterozygotes after random mating -/
+
+/-- **Random mating makes the intermediates again.** In Hardy–Weinberg proportions, the
+    heterozygotes of two alleles are at least twice as frequent as the rarer of the two
+    homozygotes. -/
+theorem min_homozygous_le_half_heterozygous (p : AlleleFreq l) {a b : Allele l} (h : a ≠ b) :
+    min (hardyWeinberg p (DiploidGenotype.mk a a)) (hardyWeinberg p (DiploidGenotype.mk b b)) ≤
+      hardyWeinberg p (DiploidGenotype.mk a b) / 2 := by
+  rw [hardyWeinberg_homozygous, hardyWeinberg_homozygous, hardyWeinberg_heterozygous p h]
+  have ha := p.nonneg a
+  have hb := p.nonneg b
+  rcases le_total (p.freq a) (p.freq b) with hab | hab
+  · exact (min_le_left _ _).trans (by nlinarith [mul_le_mul_of_nonneg_left hab ha])
+  · exact (min_le_right _ _).trans (by nlinarith [mul_le_mul_of_nonneg_left hab hb])
+
+/-- Whatever the genotypes of the parents, and so whatever selection did to them, one generation
+    of random mating leaves the heterozygotes of two alleles at least twice as frequent as the
+    rarer of the two homozygotes: two clusters of homozygotes cannot stay apart. -/
+theorem randomMatingNext_min_le (P : GenotypeFreq l) {a b : Allele l} (h : a ≠ b) :
+    min (randomMatingNext P (DiploidGenotype.mk a a))
+        (randomMatingNext P (DiploidGenotype.mk b b)) ≤
+      randomMatingNext P (DiploidGenotype.mk a b) / 2 := by
+  rw [randomMatingNext_eq_hardyWeinberg]
+  exact min_homozygous_le_half_heterozygous _ h
 
 /-! ## Gene diversity, observed heterozygosity, and Wright's `F_IS` -/
 
@@ -360,153 +265,218 @@ theorem twoSex_generation2_eq_hardyWeinberg (pm pf : AlleleFreq l)
 noncomputable def expectedHeterozygosity (p : AlleleFreq l) : ℝ := 1 - ∑ a, p.freq a ^ 2
 
 /-- Observed heterozygosity of a genotype distribution `P`: total frequency of heterozygotes. -/
-def observedHeterozygosityDist (P : DiploidGenotype l → ℝ) : ℝ :=
+def observedHeterozygosityDist (P : GenotypeFreq l) : ℝ :=
   ∑ g with DiploidGenotype.IsHeterozygous g, P g
 
-/-- Under Hardy–Weinberg the homozygotes account for `∑ p a ^ 2`. -/
-theorem sum_homozygous (p : AlleleFreq l) :
-    ∑ g with DiploidGenotype.IsHomozygous g, hardyWeinberg p g = ∑ a, p.freq a ^ 2 := by
-  rw [Finset.sum_filter]
-  have hind : ∀ g : DiploidGenotype l, (if DiploidGenotype.IsHomozygous g then hardyWeinberg p g else 0)
-      = (if DiploidGenotype.IsHomozygous g then (1 : ℝ) else 0) * hardyWeinberg p g :=
-    fun _ => by split <;> ring
-  simp_rw [hind, sum_mul_hardyWeinberg p, Fintype.sum_prod_type, DiploidGenotype.isHomozygous_iff,
-    ite_mul, one_mul, zero_mul]
-  refine Finset.sum_congr rfl fun x _ => ?_
-  simp_rw [@eq_comm _ x, Fintype.sum_ite_eq' x (fun y => p.freq x * p.freq y), sq]
+/-- Observed heterozygosity is the average of the indicator of heterozygotes. -/
+theorem observedHeterozygosityDist_eq_expect (P : GenotypeFreq l) :
+    observedHeterozygosityDist P =
+      P.expect fun g => if DiploidGenotype.IsHeterozygous g then 1 else 0 :=
+  (P.expect_ite _).symm
 
-/-- Under Hardy–Weinberg the heterozygotes account for exactly the gene diversity. -/
-theorem sum_heterozygous (p : AlleleFreq l) :
-    ∑ g with DiploidGenotype.IsHeterozygous g, hardyWeinberg p g = expectedHeterozygosity p := by
-  have hsplit : (∑ g with DiploidGenotype.IsHomozygous g, hardyWeinberg p g)
-      + (∑ g with DiploidGenotype.IsHeterozygous g, hardyWeinberg p g) = ∑ g, hardyWeinberg p g :=
-    Finset.sum_filter_add_sum_filter_not _ _ _
-  rw [sum_homozygous, hardyWeinberg_sum_eq_one] at hsplit
-  unfold expectedHeterozygosity
-  linarith
+/-- What is not heterozygous is homozygous. -/
+theorem observedHeterozygosityDist_eq_one_sub (P : GenotypeFreq l) :
+    observedHeterozygosityDist P = 1 - ∑ g with DiploidGenotype.IsHomozygous g, P g := by
+  have h := Finset.sum_filter_add_sum_filter_not Finset.univ
+    (fun g : DiploidGenotype l => DiploidGenotype.IsHomozygous g) P
+  rw [P.total] at h
+  exact eq_sub_of_add_eq' h
 
 /-- Under two-sex autosomal random mating, `F₁` homozygotes account for `∑ p_m(a) p_f(a)`. -/
 theorem sum_homozygous_twoSexZygotes (pm pf : AlleleFreq l) :
     ∑ g with DiploidGenotype.IsHomozygous g, twoSexZygotes pm pf g =
       ∑ a, pm.freq a * pf.freq a := by
-  rw [Finset.sum_filter]
-  have hind : ∀ g : DiploidGenotype l,
-      (if DiploidGenotype.IsHomozygous g then twoSexZygotes pm pf g else 0) =
-        (if DiploidGenotype.IsHomozygous g then (1 : ℝ) else 0) * twoSexZygotes pm pf g :=
-    fun _ => by split <;> ring
-  simp_rw [hind, sum_mul_twoSexZygotes pm pf, Fintype.sum_prod_type, DiploidGenotype.isHomozygous_iff,
-    ite_mul, one_mul, zero_mul]
-  refine Finset.sum_congr rfl fun x _ => ?_
-  simp_rw [@eq_comm _ x, Fintype.sum_ite_eq' x (fun y => pm.freq x * pf.freq y)]
+  rw [← FreqDist.expect_ite, expect_twoSexZygotes]
+  simp only [DiploidGenotype.isHomozygous_iff, FreqDist.expect_ite_eq']
+  rfl
+
+/-- Under Hardy–Weinberg the homozygotes account for `∑ p a ^ 2`. -/
+theorem hardyWeinberg_sum_homozygous (p : AlleleFreq l) :
+    ∑ g with DiploidGenotype.IsHomozygous g, hardyWeinberg p g = ∑ a, p.freq a ^ 2 := by
+  simp only [hardyWeinberg, sum_homozygous_twoSexZygotes, sq]
+
+/-- Under Hardy–Weinberg the heterozygotes account for exactly the gene diversity. -/
+theorem observedHeterozygosityDist_hardyWeinberg (p : AlleleFreq l) :
+    observedHeterozygosityDist (hardyWeinberg p) = expectedHeterozygosity p := by
+  rw [observedHeterozygosityDist_eq_one_sub, hardyWeinberg_sum_homozygous, expectedHeterozygosity]
 
 /-- Robertson's (1965) `F₁` heterozygote excess under unequal male and female allele frequencies:
     observed `F₁` heterozygosity exceeds Hardy–Weinberg `H_E` at the midpoint `(p_m + p_f) / 2` by
     `(1/4) ∑ (p_m(a) - p_f(a))²` (exact dual of the Wahlund heterozygote deficit). -/
 theorem twoSexZygotes_heterozygote_excess (pm pf : AlleleFreq l) :
     observedHeterozygosityDist (twoSexZygotes pm pf) =
-      expectedHeterozygosity (AlleleFreq.midpoint pm pf) +
+      expectedHeterozygosity (FreqDist.midpoint pm pf) +
         (1 / 4) * ∑ a, (pm.freq a - pf.freq a) ^ 2 := by
-  have hsplit : (∑ g with DiploidGenotype.IsHomozygous g, twoSexZygotes pm pf g)
-      + (∑ g with DiploidGenotype.IsHeterozygous g, twoSexZygotes pm pf g) =
-        ∑ g, twoSexZygotes pm pf g :=
-    Finset.sum_filter_add_sum_filter_not _ _ _
-  rw [sum_homozygous_twoSexZygotes, twoSexZygotes_sum_eq_one] at hsplit
-  have hdiff : ∑ a, ((AlleleFreq.midpoint pm pf).freq a ^ 2 - pm.freq a * pf.freq a) =
+  have hdiff : ∑ a, ((FreqDist.midpoint pm pf).prob a ^ 2 - pm.freq a * pf.freq a) =
       (1 / 4) * ∑ a, (pm.freq a - pf.freq a) ^ 2 := by
     rw [Finset.mul_sum]
     refine Finset.sum_congr rfl fun a _ => ?_
-    simp only [AlleleFreq.midpoint]
+    simp only [FreqDist.midpoint_prob]
     ring
   rw [Finset.sum_sub_distrib] at hdiff
-  unfold observedHeterozygosityDist expectedHeterozygosity
+  rw [observedHeterozygosityDist_eq_one_sub, sum_homozygous_twoSexZygotes, expectedHeterozygosity]
   linarith
 
 /-- Two-sex autosomal `F₁` observed heterozygosity is never below midpoint Hardy–Weinberg `H_E`. -/
 theorem expectedHeterozygosity_le_twoSexZygotes (pm pf : AlleleFreq l) :
-    expectedHeterozygosity (AlleleFreq.midpoint pm pf) ≤
+    expectedHeterozygosity (FreqDist.midpoint pm pf) ≤
       observedHeterozygosityDist (twoSexZygotes pm pf) := by
   rw [twoSexZygotes_heterozygote_excess]
-  have hnn : 0 ≤ (1 / 4 : ℝ) * ∑ a, (pm.freq a - pf.freq a) ^ 2 :=
-    mul_nonneg (by positivity) (Finset.sum_nonneg fun _ _ => sq_nonneg _)
-  linarith
+  exact le_add_of_nonneg_right
+    (mul_nonneg (by positivity) (Finset.sum_nonneg fun _ _ => sq_nonneg _))
 
 /-- Wright's inbreeding coefficient `F_IS = 1 - H_O / H_E` at a single polymorphic locus
     (`0 < H_E`). Note: at a monomorphic locus (`H_E = 0`), Lean's `0 / 0 = 0` convention yields
     the junk value `1 - 0 = 1`; across multiple loci, use `multiLocusFIS`. -/
-noncomputable def inbreedingCoeffDist (P : DiploidGenotype l → ℝ)
-    (hP0 : ∀ g, 0 ≤ P g) (hP1 : ∑ g, P g = 1) : ℝ :=
-  1 - observedHeterozygosityDist P / expectedHeterozygosity (alleleFreqOfDist P hP0 hP1)
+noncomputable def inbreedingCoeffDist (P : GenotypeFreq l) : ℝ :=
+  1 - observedHeterozygosityDist P / expectedHeterozygosity (alleleFreqOfDist P)
 
 /-- Multi-locus `F_IS` as a ratio of sums `1 - (∑ H_O) / (∑ H_E)` (Nei 1977; cf. Weir &
     Cockerham 1984 for the ratio-of-sums principle in variance-component sample estimators),
     meaningful when at least one locus is polymorphic (`0 < ∑ H_E`, since monomorphic loci
     contribute `0` to both sums; if all loci are monomorphic, `1 - 0 / 0 = 1`). -/
 noncomputable def multiLocusFIS {κ : Type*} [Fintype κ] {L : κ → Locus}
-    (P : (k : κ) → DiploidGenotype (L k) → ℝ)
-    (hP0 : ∀ k g, 0 ≤ P k g) (hP1 : ∀ k, ∑ g, P k g = 1) : ℝ :=
+    (P : (k : κ) → GenotypeFreq (L k)) : ℝ :=
   1 - (∑ k, observedHeterozygosityDist (P k)) /
-        (∑ k, expectedHeterozygosity (alleleFreqOfDist (P k) (hP0 k) (hP1 k)))
+        (∑ k, expectedHeterozygosity (alleleFreqOfDist (P k)))
 
-/-! ## Empirical finite diploid populations -/
+/-! ## Inbreeding -/
 
-section EmpiricalPopulation
+/-- The genotype distribution with allele frequencies `p` and inbreeding coefficient `F`: a
+    share `1 - F` of the genotypes are formed by random union of gametes, and a share `F` are
+    homozygous by descent, each allele `a` giving the homozygote `aa` with its frequency. At a
+    biallelic locus this is `p² + pqF`, `2pq(1 - F)`, `q² + pqF` (Wright 1951). -/
+noncomputable def inbredDist (p : AlleleFreq l) (F : unitInterval) : GenotypeFreq l :=
+  FreqDist.mix F (hardyWeinberg p) (p.map fun a => DiploidGenotype.mk a a)
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+/-- Averaging over the inbred distribution: a share `1 - F` of Hardy–Weinberg proportions and a
+    share `F` of homozygotes. -/
+theorem expect_inbredDist (p : AlleleFreq l) (F : unitInterval) (x : DiploidGenotype l → ℝ) :
+    (inbredDist p F).expect x =
+      (1 - F) * (hardyWeinberg p).expect x + F * p.expect fun a => x (DiploidGenotype.mk a a) := by
+  rw [inbredDist, FreqDist.expect_mix, FreqDist.expect_map]
 
-/-- Empirical allele frequencies of a finite diploid population `g : ι → DiploidGenotype l`. -/
-noncomputable def alleleFreqOfPop (g : ι → DiploidGenotype l) : AlleleFreq l where
-  freq a := 𝔼[fun i => (DiploidGenotype.dose a (g i) : ℝ) / 2]
-  nonneg a := le_𝔼_of_forall_le fun i => by positivity
-  total := by
-    rw [← 𝔼_finsetSum]
-    have hall : (fun i => ∑ a : Allele l, (DiploidGenotype.dose a (g i) : ℝ) / 2) = fun _ => 1 := by
-      funext i
-      rw [← Finset.sum_div]
-      have h2 : (∑ a : Allele l, (DiploidGenotype.dose a (g i) : ℝ)) = 2 := by
-        exact_mod_cast DiploidGenotype.sum_dose (g i)
-      rw [h2]; norm_num
-    rw [hall, 𝔼_const]
+/-- Inbreeding does not change allele frequencies. -/
+@[simp] theorem alleleFreqOfDist_inbredDist (p : AlleleFreq l) (F : unitInterval) :
+    alleleFreqOfDist (inbredDist p F) = p := by
+  refine FreqDist.ext_expect fun v => ?_
+  rw [expect_alleleFreqOfDist, expect_inbredDist, ← expect_alleleFreqOfDist,
+    alleleFreqOfDist_hardyWeinberg]
+  simp only [DiploidGenotype.expect_gametes_mk, add_self_div_two]
+  ring
 
-/-- Empirical observed heterozygosity of a finite diploid population. -/
-noncomputable def observedHeterozygosity (g : ι → DiploidGenotype l) : ℝ :=
-  𝔼[fun i => if DiploidGenotype.IsHeterozygous (g i) then 1 else 0]
+/-- Inbreeding removes a share `F` of the heterozygotes: `H_O = (1 - F) H_E`. -/
+theorem observedHeterozygosityDist_inbredDist (p : AlleleFreq l) (F : unitInterval) :
+    observedHeterozygosityDist (inbredDist p F) = (1 - F) * expectedHeterozygosity p := by
+  rw [observedHeterozygosityDist_eq_expect, expect_inbredDist,
+    ← observedHeterozygosityDist_eq_expect, observedHeterozygosityDist_hardyWeinberg]
+  simp [DiploidGenotype.isHeterozygous_iff]
 
-end EmpiricalPopulation
+/-- **The inbreeding coefficient of the inbred distribution is `F`.** Wright's `F_IS`, computed
+    from observed and expected heterozygosity, recovers the share of genotypes that are
+    homozygous by descent, at any polymorphic locus. -/
+theorem inbreedingCoeffDist_inbredDist {p : AlleleFreq l} (hH : 0 < expectedHeterozygosity p)
+    (F : unitInterval) : inbreedingCoeffDist (inbredDist p F) = F := by
+  rw [inbreedingCoeffDist, observedHeterozygosityDist_inbredDist, alleleFreqOfDist_inbredDist,
+    mul_div_assoc, div_self hH.ne']
+  ring
+
+/-- **Loci with the same history of inbreeding share their inbreeding coefficient.** When every
+    locus has the inbreeding coefficient `F`, so does the genome (`multiLocusFIS`), whatever the
+    allele frequencies at each locus, as soon as one is polymorphic. -/
+theorem multiLocusFIS_inbredDist {κ : Type*} [Fintype κ] {L : κ → Locus}
+    {p : (k : κ) → AlleleFreq (L k)} (hH : 0 < ∑ k, expectedHeterozygosity (p k))
+    (F : unitInterval) : multiLocusFIS (fun k => inbredDist (p k) F) = F := by
+  simp only [multiLocusFIS, observedHeterozygosityDist_inbredDist, alleleFreqOfDist_inbredDist,
+    ← Finset.mul_sum]
+  rw [mul_div_assoc, div_self hH.ne']
+  ring
+
+/-! ## Finite diploid populations -/
+
+section FinitePopulation
+
+variable {ι : Type*} [Fintype ι] [Nonempty ι]
+
+/-- The genotype distribution of a finite diploid population: the share of its individuals that
+    carry each genotype. -/
+noncomputable def genotypeFreqOfPop (g : ι → DiploidGenotype l) : GenotypeFreq l :=
+  (FreqDist.uniform ι).map g
+
+/-- Averaging over the genotype distribution of a population is averaging over its
+    individuals. -/
+theorem expect_genotypeFreqOfPop (g : ι → DiploidGenotype l) (x : DiploidGenotype l → ℝ) :
+    (genotypeFreqOfPop g).expect x = 𝔼[fun i => x (g i)] := by
+  rw [genotypeFreqOfPop, FreqDist.expect_map, FreqDist.expect_uniform]
+
+/-- The allele frequencies of a finite diploid population: those of its genotype
+    distribution. -/
+noncomputable def alleleFreqOfPop (g : ι → DiploidGenotype l) : AlleleFreq l :=
+  alleleFreqOfDist (genotypeFreqOfPop g)
+
+/-- The frequency of an allele in a population is half its mean dose among the individuals. -/
+theorem alleleFreqOfPop_freq (g : ι → DiploidGenotype l) (a : Allele l) :
+    (alleleFreqOfPop g).freq a = 𝔼[fun i => (DiploidGenotype.dose a (g i) : ℝ) / 2] := by
+  rw [alleleFreqOfPop, alleleFreqOfDist_freq, expect_genotypeFreqOfPop]
+
+/-- The observed heterozygosity of a population is the share of its individuals that are
+    heterozygotes. -/
+theorem observedHeterozygosityDist_genotypeFreqOfPop (g : ι → DiploidGenotype l) :
+    observedHeterozygosityDist (genotypeFreqOfPop g) =
+      𝔼[fun i => if DiploidGenotype.IsHeterozygous (g i) then 1 else 0] := by
+  rw [observedHeterozygosityDist_eq_expect, expect_genotypeFreqOfPop]
+
+/-- Population `g` realizes the genotype distribution `P` when averages over its individuals are
+    averages over `P`. -/
+def RealizesDist (g : ι → DiploidGenotype l) (P : GenotypeFreq l) : Prop :=
+  ∀ x : DiploidGenotype l → ℝ, 𝔼[fun i => x (g i)] = P.expect x
+
+/-- A population realizes a genotype distribution exactly when it is its own. -/
+theorem realizesDist_iff (g : ι → DiploidGenotype l) (P : GenotypeFreq l) :
+    RealizesDist g P ↔ genotypeFreqOfPop g = P :=
+  ⟨fun h => FreqDist.ext_expect fun x => (expect_genotypeFreqOfPop g x).trans (h x),
+    fun h x => h ▸ (expect_genotypeFreqOfPop g x).symm⟩
+
+end FinitePopulation
 
 /-! ## The proposition -/
 
 /-- The genotype distribution `P` is in Hardy–Weinberg proportions for allele frequencies
     `p`. This is the form the principle usually takes in a derivation: an assumption. -/
-def IsHardyWeinberg (P : DiploidGenotype l → ℝ) (p : AlleleFreq l) : Prop :=
-  ∀ g, P g = hardyWeinberg p g
+def IsHardyWeinberg (P : GenotypeFreq l) (p : AlleleFreq l) : Prop :=
+  P = hardyWeinberg p
 
 /-- The genotype distribution `P` is in Hardy–Weinberg proportions for some allele frequencies. -/
-def InHardyWeinbergProportions (P : DiploidGenotype l → ℝ) : Prop :=
+def InHardyWeinbergProportions (P : GenotypeFreq l) : Prop :=
   ∃ p : AlleleFreq l, IsHardyWeinberg P p
 
-theorem IsHardyWeinberg.inProportions {P : DiploidGenotype l → ℝ} {p : AlleleFreq l}
-    (h : IsHardyWeinberg P p) : InHardyWeinbergProportions P := ⟨p, h⟩
+/-- The allele frequencies of a distribution in Hardy–Weinberg proportions are those of the
+    proportions. -/
+theorem IsHardyWeinberg.alleleFreqOfDist_eq {P : GenotypeFreq l} {p : AlleleFreq l}
+    (h : IsHardyWeinberg P p) : alleleFreqOfDist P = p := by
+  rw [show P = hardyWeinberg p from h, alleleFreqOfDist_hardyWeinberg]
 
-/-- The formula satisfies its own proposition. -/
-theorem isHardyWeinberg_hardyWeinberg (p : AlleleFreq l) :
-    IsHardyWeinberg (hardyWeinberg p) p := fun _ => rfl
+/-- **Hardy–Weinberg proportions are the equilibria of random mating**: a genotype distribution is
+    in Hardy–Weinberg proportions exactly when a generation of random mating leaves it as it
+    is. -/
+theorem inHardyWeinbergProportions_iff (P : GenotypeFreq l) :
+    InHardyWeinbergProportions P ↔ randomMatingNext P = P := by
+  rw [randomMatingNext_eq_hardyWeinberg]
+  refine ⟨?_, fun h => ⟨_, h.symm⟩⟩
+  rintro ⟨p, hp⟩
+  rw [hp.alleleFreqOfDist_eq]
+  exact hp.symm
 
-/-- A population in Hardy–Weinberg proportions has genotype frequencies summing to one. -/
-theorem IsHardyWeinberg.sum_eq_one {P : DiploidGenotype l → ℝ} {p : AlleleFreq l}
-    (h : IsHardyWeinberg P p) : ∑ g, P g = 1 := by
-  rw [Finset.sum_congr rfl fun g _ => h g, hardyWeinberg_sum_eq_one]
-
-/-- A population in Hardy–Weinberg proportions has nonnegative genotype frequencies. -/
-theorem IsHardyWeinberg.nonneg {P : DiploidGenotype l → ℝ} {p : AlleleFreq l}
-    (h : IsHardyWeinberg P p) (g : DiploidGenotype l) : 0 ≤ P g :=
-  (h g) ▸ hardyWeinberg_nonneg p g
+/-- One generation of random mating puts any genotype distribution in Hardy–Weinberg
+    proportions. -/
+theorem inHardyWeinbergProportions_randomMatingNext (P : GenotypeFreq l) :
+    InHardyWeinbergProportions (randomMatingNext P) :=
+  ⟨alleleFreqOfDist P, randomMatingNext_eq_hardyWeinberg P⟩
 
 /-- Wright's inbreeding coefficient `F_IS` vanishes in any polymorphic Hardy–Weinberg
     population. -/
-theorem IsHardyWeinberg.inbreedingCoeffDist_eq_zero {P : DiploidGenotype l → ℝ} {p : AlleleFreq l}
+theorem IsHardyWeinberg.inbreedingCoeffDist_eq_zero {P : GenotypeFreq l} {p : AlleleFreq l}
     (h : IsHardyWeinberg P p) (hH : 0 < expectedHeterozygosity p) :
-    inbreedingCoeffDist P h.nonneg h.sum_eq_one = 0 := by
-  have hP : P = hardyWeinberg p := funext h
-  subst hP
-  simp only [inbreedingCoeffDist, alleleFreqOfDist_hardyWeinberg, observedHeterozygosityDist,
-    sum_heterozygous, div_self hH.ne', sub_self]
+    inbreedingCoeffDist P = 0 := by
+  rw [inbreedingCoeffDist, h.alleleFreqOfDist_eq, show P = hardyWeinberg p from h,
+    observedHeterozygosityDist_hardyWeinberg, div_self hH.ne', sub_self]

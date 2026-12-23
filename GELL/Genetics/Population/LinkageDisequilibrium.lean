@@ -1,28 +1,33 @@
 module
 
-public import Mathlib.Algebra.BigOperators.Ring.Finset
-public import Mathlib.Tactic.Ring
-public import Mathlib.Tactic.Linarith
-public import Mathlib.Tactic.Positivity
-public import GELL.Genetics.Genotype
-public import GELL.Genetics.Population.AlleleFreq
-public import GELL.Genetics.Quantitative.GeneticArchitecture
-public import GELL.Mathematics.Frequencies
+public import Mathlib.Analysis.SpecificLimits.Basic
+public import GELL.Genetics.Gametes
 
 @[expose] public section
 
 /-!
-# Mendel's second law and two-locus linkage disequilibrium
+# Mendel's second law and linkage disequilibrium
 
-Formalizes two-locus gamete (haplotype) frequencies, gametic linkage disequilibrium
-`D(a, b) = P(a, b) - p₁(a) p₂(b)`, recombination with rate `r` under random mating
-(Robbins 1918; Geiringer 1944; Gillespie 2004), and the diploid dosage covariance
-`Cov[dose a, dose b] = 2 D(a, b)` linking linkage disequilibrium to multi-locus additive
-variance (Bulmer 1971).
+Haplotype frequencies at two loci (`TwoLocusFreq`), gametic linkage disequilibrium
+`D(a, b) = P(a, b) - p₁(a) p₂(b)`, which is the covariance between carrying one allele and
+carrying the other (`TwoLocusFreq.linkageDiseq_eq_cov`), its decay under random mating (Robbins
+1918; Geiringer 1944; Gillespie 2004), and the diploid dosage covariance
+`Cov[dose a, dose b] = 2 D(a, b)` linking linkage disequilibrium to multi-locus additive variance
+(Bulmer 1971).
 
-Unlike single-locus Hardy–Weinberg proportions—which are reached in one generation of random
-mating—two-locus gametic phase equilibrium decays geometrically as `D_t = (1 - r)^t D_0`,
-halving each generation even for unlinked loci obeying Mendel's second law (`r = 1/2`).
+**Two loci.** One generation of random mating leaves a share `1 - r` of the haplotypes as they were
+and gives a share `r` the alleles of independent draws (`TwoLocusFreq.recombinationNext`). Unlike
+single-locus Hardy–Weinberg proportions, which are reached in one generation, `D` decays
+geometrically, `D_t = (1 - r)^t D_0`: it halves each generation even for unlinked loci obeying
+Mendel's second law (`r = 1/2`), and vanishes in the limit whenever `r > 0`
+(`TwoLocusFreq.tendsto_linkageDiseq_recombinationIter`).
+
+**Any number of loci.** The haplotypes of whole genomes unite at random, and each genome makes
+gametes that recombine by a distribution over patterns (`Recombination`, in
+`GELL.Genetics.Gametes`): this is one generation of `haplotypeNext`. At every pair of loci, it is
+the two-locus recombination above, at the rate at which the gametes separate the two loci
+(`twoLocus_haplotypeNext`), so that the linkage disequilibrium between any two loci of the genome
+decays at their own rate (`linkageDiseq_haplotypeIter`).
 
 ## References
 
@@ -43,320 +48,290 @@ abbrev TwoLocusFreq (l₁ l₂ : Locus) := FreqDist (Allele l₁ × Allele l₂)
 namespace TwoLocusFreq
 
 /-- Marginal allele-frequency distribution at locus `l₁`. -/
-noncomputable def marginal₁ (P : TwoLocusFreq l₁ l₂) : AlleleFreq l₁ where
-  freq a := ∑ b : Allele l₂, P.prob (a, b)
-  nonneg a := Finset.sum_nonneg fun b _ => P.nonneg (a, b)
-  total := by
-    rw [← Fintype.sum_prod_type]
-    exact P.total
+def marginal₁ (P : TwoLocusFreq l₁ l₂) : AlleleFreq l₁ := P.map Prod.fst
 
 /-- Marginal allele-frequency distribution at locus `l₂`. -/
-noncomputable def marginal₂ (P : TwoLocusFreq l₁ l₂) : AlleleFreq l₂ where
-  freq b := ∑ a : Allele l₁, P.prob (a, b)
-  nonneg b := Finset.sum_nonneg fun a _ => P.nonneg (a, b)
-  total := by
-    rw [Finset.sum_comm, ← Fintype.sum_prod_type]
-    exact P.total
+def marginal₂ (P : TwoLocusFreq l₁ l₂) : AlleleFreq l₂ := P.map Prod.snd
+
+/-- Averaging over the alleles at the first locus is averaging over the haplotypes. -/
+theorem expect_marginal₁ (P : TwoLocusFreq l₁ l₂) (v : Allele l₁ → ℝ) :
+    P.marginal₁.expect v = P.expect fun h => v h.1 := FreqDist.expect_map _ _ _
+
+/-- Averaging over the alleles at the second locus is averaging over the haplotypes. -/
+theorem expect_marginal₂ (P : TwoLocusFreq l₁ l₂) (v : Allele l₂ → ℝ) :
+    P.marginal₂.expect v = P.expect fun h => v h.2 := FreqDist.expect_map _ _ _
+
+/-- The frequency of an allele at the first locus: the haplotypes that carry it. -/
+theorem marginal₁_freq (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) :
+    P.marginal₁.freq a = ∑ b : Allele l₂, P.prob (a, b) := by
+  simp only [AlleleFreq.freq, marginal₁, FreqDist.map, Fintype.sum_prod_type]
+  rw [Finset.sum_comm]
+  simp
+
+/-- The frequency of an allele at the second locus: the haplotypes that carry it. -/
+theorem marginal₂_freq (P : TwoLocusFreq l₁ l₂) (b : Allele l₂) :
+    P.marginal₂.freq b = ∑ a : Allele l₁, P.prob (a, b) := by
+  simp only [AlleleFreq.freq, marginal₂, FreqDist.map, Fintype.sum_prod_type]
+  simp
 
 /-- Gametic linkage disequilibrium between allele `a` at `l₁` and allele `b` at `l₂`:
     `D(a, b) = P(a, b) - p₁(a) p₂(b)`. -/
-noncomputable def linkageDiseq (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) : ℝ :=
-  P.prob (a, b) - (P.marginal₁).freq a * (P.marginal₂).freq b
+def linkageDiseq (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) : ℝ :=
+  P.prob (a, b) - P.marginal₁.freq a * P.marginal₂.freq b
 
-/-- Two-locus linkage equilibrium: every haplotype frequency equals the product of its marginals. -/
+/-- **Linkage disequilibrium is a covariance**: that, among haplotypes, between carrying allele `a`
+    at the first locus and carrying allele `b` at the second. -/
+theorem linkageDiseq_eq_cov (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
+    P.linkageDiseq a b =
+      P.cov (fun h => if h.1 = a then 1 else 0) fun h => if h.2 = b then 1 else 0 := by
+  have hab : (fun h : Allele l₁ × Allele l₂ =>
+      (if h.1 = a then (1 : ℝ) else 0) * if h.2 = b then 1 else 0) =
+        fun h => if h = (a, b) then 1 else 0 := by
+    funext h
+    by_cases ha : h.1 = a <;> by_cases hb : h.2 = b <;> simp [Prod.ext_iff, ha, hb]
+  rw [FreqDist.cov, hab, FreqDist.expect_ite_eq,
+    ← P.expect_marginal₁ fun x => if x = a then 1 else 0,
+    ← P.expect_marginal₂ fun x => if x = b then 1 else 0, FreqDist.expect_ite_eq,
+    FreqDist.expect_ite_eq]
+  rfl
+
+/-- Two-locus linkage equilibrium: every linkage disequilibrium vanishes. -/
 def InLinkageEquilibrium (P : TwoLocusFreq l₁ l₂) : Prop :=
   ∀ a b, P.linkageDiseq a b = 0
+
+/-- Linkage equilibrium: every haplotype frequency is the product of its allele frequencies. -/
+theorem inLinkageEquilibrium_iff (P : TwoLocusFreq l₁ l₂) :
+    P.InLinkageEquilibrium ↔
+      ∀ a b, P.prob (a, b) = (P.marginal₁).freq a * (P.marginal₂).freq b :=
+  forall₂_congr fun _ _ => sub_eq_zero
 
 /-- Summing `D(a, b)` over all alleles `b` at locus `l₂` gives `0`. -/
 theorem sum_linkageDiseq_right (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) :
     ∑ b : Allele l₂, P.linkageDiseq a b = 0 := by
   unfold linkageDiseq
-  rw [Finset.sum_sub_distrib, ← Finset.mul_sum, (P.marginal₂).total, mul_one]
-  exact sub_self _
+  rw [Finset.sum_sub_distrib, ← Finset.mul_sum, (P.marginal₂).total, mul_one, ← marginal₁_freq,
+    sub_self]
 
 /-- Summing `D(a, b)` over all alleles `a` at locus `l₁` gives `0`. -/
 theorem sum_linkageDiseq_left (P : TwoLocusFreq l₁ l₂) (b : Allele l₂) :
     ∑ a : Allele l₁, P.linkageDiseq a b = 0 := by
   unfold linkageDiseq
-  rw [Finset.sum_sub_distrib, ← Finset.sum_mul, (P.marginal₁).total, one_mul]
-  exact sub_self _
+  rw [Finset.sum_sub_distrib, ← Finset.sum_mul, (P.marginal₁).total, one_mul, ← marginal₂_freq,
+    sub_self]
 
 /-- For two biallelic loci, `D(A, B) = P(A, B) P(a, b) - P(A, b) P(a, B)`. -/
 theorem linkageDiseq_eq_det (b₁ b₂ : BiallelicLocus) (P : TwoLocusFreq b₁.locus b₂.locus) :
-    P.linkageDiseq b₁.alleleA b₂.alleleA =
-      P.prob (b₁.alleleA, b₂.alleleA) * P.prob (b₁.allelea, b₂.allelea) -
-        P.prob (b₁.alleleA, b₂.allelea) * P.prob (b₁.allelea, b₂.alleleA) := by
-  have htot : P.prob (b₁.alleleA, b₂.alleleA) + P.prob (b₁.alleleA, b₂.allelea) +
-      P.prob (b₁.allelea, b₂.alleleA) + P.prob (b₁.allelea, b₂.allelea) = 1 := by
+    P.linkageDiseq b₁.allele₁ b₂.allele₁ =
+      P.prob (b₁.allele₁, b₂.allele₁) * P.prob (b₁.allele₂, b₂.allele₂) -
+        P.prob (b₁.allele₁, b₂.allele₂) * P.prob (b₁.allele₂, b₂.allele₁) := by
+  have htot : P.prob (b₁.allele₁, b₂.allele₁) + P.prob (b₁.allele₁, b₂.allele₂) +
+      P.prob (b₁.allele₂, b₂.allele₁) + P.prob (b₁.allele₂, b₂.allele₂) = 1 := by
     have h := P.total
     rw [Fintype.sum_prod_type, b₁.sum_alleles] at h
     simp_rw [b₂.sum_alleles] at h
     linarith
-  unfold linkageDiseq marginal₁ marginal₂
-  dsimp only
-  rw [b₂.sum_alleles, b₁.sum_alleles]
-  calc P.prob (b₁.alleleA, b₂.alleleA) -
-        (P.prob (b₁.alleleA, b₂.alleleA) + P.prob (b₁.alleleA, b₂.allelea)) *
-          (P.prob (b₁.alleleA, b₂.alleleA) + P.prob (b₁.allelea, b₂.alleleA))
-      = P.prob (b₁.alleleA, b₂.alleleA) *
-          (P.prob (b₁.alleleA, b₂.alleleA) + P.prob (b₁.alleleA, b₂.allelea) +
-            P.prob (b₁.allelea, b₂.alleleA) + P.prob (b₁.allelea, b₂.allelea)) -
-        (P.prob (b₁.alleleA, b₂.alleleA) + P.prob (b₁.alleleA, b₂.allelea)) *
-          (P.prob (b₁.alleleA, b₂.alleleA) + P.prob (b₁.allelea, b₂.alleleA)) := by
+  rw [linkageDiseq, marginal₁_freq, marginal₂_freq, b₂.sum_alleles, b₁.sum_alleles]
+  calc P.prob (b₁.allele₁, b₂.allele₁) -
+        (P.prob (b₁.allele₁, b₂.allele₁) + P.prob (b₁.allele₁, b₂.allele₂)) *
+          (P.prob (b₁.allele₁, b₂.allele₁) + P.prob (b₁.allele₂, b₂.allele₁))
+      = P.prob (b₁.allele₁, b₂.allele₁) *
+          (P.prob (b₁.allele₁, b₂.allele₁) + P.prob (b₁.allele₁, b₂.allele₂) +
+            P.prob (b₁.allele₂, b₂.allele₁) + P.prob (b₁.allele₂, b₂.allele₂)) -
+        (P.prob (b₁.allele₁, b₂.allele₁) + P.prob (b₁.allele₁, b₂.allele₂)) *
+          (P.prob (b₁.allele₁, b₂.allele₁) + P.prob (b₁.allele₂, b₂.allele₁)) := by
         rw [htot, mul_one]
-    _ = P.prob (b₁.alleleA, b₂.alleleA) * P.prob (b₁.allelea, b₂.allelea) -
-          P.prob (b₁.alleleA, b₂.allelea) * P.prob (b₁.allelea, b₂.alleleA) := by ring
+    _ = P.prob (b₁.allele₁, b₂.allele₁) * P.prob (b₁.allele₂, b₂.allele₂) -
+          P.prob (b₁.allele₁, b₂.allele₂) * P.prob (b₁.allele₂, b₂.allele₁) := by ring
 
-/-! ## Random union of haplotypes and recombination -/
-
-/-- Gamete transmission probability from a diploid carrying ordered haplotypes `h₁, h₂` into
-    offspring gamete `g` under recombination fraction `r`: with probability `(1 - r)/2` each
-    parental haplotype is transmitted intact, and with probability `r/2` each recombinant haplotype
-    `(h₁.1, h₂.2)` or `(h₂.1, h₁.2)` is formed. -/
-noncomputable def gameteTransmission (r : ℝ)
-    (h₁ h₂ g : Allele l₁ × Allele l₂) : ℝ :=
-  ((1 - r) / 2) * ((if h₁ = g then 1 else 0) + (if h₂ = g then 1 else 0)) +
-    (r / 2) * ((if (h₁.1, h₂.2) = g then 1 else 0) + (if (h₂.1, h₁.2) = g then 1 else 0))
-
-/-- Under random union of haplotypes `P` and recombination rate `r`, the next-generation haplotype
-    frequency equals `(1 - r) P(a, b) + r p₁(a) p₂(b)` (Robbins 1918; Geiringer 1944). -/
-theorem sum_gameteTransmission_eq (r : ℝ) (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
-    ∑ h₁ : Allele l₁ × Allele l₂, ∑ h₂ : Allele l₁ × Allele l₂,
-        P.prob h₁ * P.prob h₂ * gameteTransmission r h₁ h₂ (a, b) =
-      (1 - r) * P.prob (a, b) + r * ((P.marginal₁).freq a * (P.marginal₂).freq b) := by
-  have h1 : (∑ h₁, ∑ h₂, P.prob h₁ * P.prob h₂ * (if h₁ = (a, b) then (1 : ℝ) else 0)) =
-      P.prob (a, b) := by
-    have hinner : ∀ h₁, (∑ h₂, P.prob h₁ * P.prob h₂ * (if h₁ = (a, b) then (1 : ℝ) else 0)) =
-        if h₁ = (a, b) then P.prob h₁ else 0 := fun h₁ => by
-      by_cases h : h₁ = (a, b)
-      · subst h; simp only [↓reduceIte, mul_one, ← Finset.mul_sum, P.total]
-      · simp [h]
-    simp_rw [hinner, Fintype.sum_ite_eq']
-  have h2 : (∑ h₁, ∑ h₂, P.prob h₁ * P.prob h₂ * (if h₂ = (a, b) then (1 : ℝ) else 0)) =
-      P.prob (a, b) := by
-    rw [Finset.sum_comm]
-    have hinner : ∀ h₂, (∑ h₁, P.prob h₁ * P.prob h₂ * (if h₂ = (a, b) then (1 : ℝ) else 0)) =
-        if h₂ = (a, b) then P.prob h₂ else 0 := fun h₂ => by
-      by_cases h : h₂ = (a, b)
-      · subst h
-        simp only [↓reduceIte, mul_one, ← Finset.sum_mul, P.total, one_mul]
-      · simp [h]
-    simp_rw [hinner, Fintype.sum_ite_eq']
-  have h3 : (∑ h₁ : Allele l₁ × Allele l₂, ∑ h₂ : Allele l₁ × Allele l₂,
-      P.prob h₁ * P.prob h₂ * (if (h₁.1, h₂.2) = (a, b) then (1 : ℝ) else 0)) =
-      (P.marginal₁).freq a * (P.marginal₂).freq b := by
-    have hsplit : ∀ h₁ h₂ : Allele l₁ × Allele l₂,
-        P.prob h₁ * P.prob h₂ * (if (h₁.1, h₂.2) = (a, b) then (1 : ℝ) else 0) =
-          (if h₁.1 = a then P.prob h₁ else 0) * (if h₂.2 = b then P.prob h₂ else 0) := fun h₁ h₂ => by
-      by_cases ha : h₁.1 = a <;> by_cases hb : h₂.2 = b <;> simp [ha, hb]
-    simp_rw [hsplit, ← Finset.mul_sum, ← Finset.sum_mul]
-    congr 1
-    · rw [Fintype.sum_prod_type]
-      have hx : ∀ x : Allele l₁, (∑ y : Allele l₂, if x = a then P.prob (x, y) else 0) =
-          if x = a then (P.marginal₁).freq x else 0 := fun x => by
-        by_cases h : x = a <;> simp [h, marginal₁]
-      simp_rw [hx, Fintype.sum_ite_eq']
-    · rw [Fintype.sum_prod_type, Finset.sum_comm]
-      have hy : ∀ y : Allele l₂, (∑ x : Allele l₁, if y = b then P.prob (x, y) else 0) =
-          if y = b then (P.marginal₂).freq y else 0 := fun y => by
-        by_cases h : y = b <;> simp [h, marginal₂]
-      simp_rw [hy, Fintype.sum_ite_eq']
-  have h4 : (∑ h₁ : Allele l₁ × Allele l₂, ∑ h₂ : Allele l₁ × Allele l₂,
-      P.prob h₁ * P.prob h₂ * (if (h₂.1, h₁.2) = (a, b) then (1 : ℝ) else 0)) =
-      (P.marginal₁).freq a * (P.marginal₂).freq b := by
-    rw [Finset.sum_comm]
-    have hsw : ∀ h₂ h₁ : Allele l₁ × Allele l₂,
-        P.prob h₁ * P.prob h₂ * (if (h₂.1, h₁.2) = (a, b) then (1 : ℝ) else 0) =
-          P.prob h₂ * P.prob h₁ * (if (h₂.1, h₁.2) = (a, b) then (1 : ℝ) else 0) := fun _ _ => by ring
-    simp_rw [hsw]
-    exact h3
-  have hexp : ∀ h₁ h₂ : Allele l₁ × Allele l₂,
-      P.prob h₁ * P.prob h₂ * gameteTransmission r h₁ h₂ (a, b) =
-        ((1 - r) / 2) * (P.prob h₁ * P.prob h₂ * (if h₁ = (a, b) then (1 : ℝ) else 0)) +
-        ((1 - r) / 2) * (P.prob h₁ * P.prob h₂ * (if h₂ = (a, b) then (1 : ℝ) else 0)) +
-        (r / 2) * (P.prob h₁ * P.prob h₂ * (if (h₁.1, h₂.2) = (a, b) then (1 : ℝ) else 0)) +
-        (r / 2) * (P.prob h₁ * P.prob h₂ * (if (h₂.1, h₁.2) = (a, b) then (1 : ℝ) else 0)) := by
-    intro h₁ h₂; unfold gameteTransmission; ring
-  simp_rw [hexp, Finset.sum_add_distrib, ← Finset.mul_sum]
-  rw [h1, h2, h3, h4]
-  ring
+/-! ## Random mating and recombination between two loci -/
 
 /-- Next-generation two-locus haplotype distribution after one round of random mating and
-    recombination at rate `r ∈ [0, 1]` (equivalently `r ∈ [0, 1/2]` biologically, with `r = 1/2`
-    being Mendel's second law of independent assortment). -/
-noncomputable def recombinationNext (r : ℝ) (hr0 : 0 ≤ r) (hr1 : r ≤ 1)
-    (P : TwoLocusFreq l₁ l₂) : TwoLocusFreq l₁ l₂ where
-  prob g := (1 - r) * P.prob g + r * ((P.marginal₁).freq g.1 * (P.marginal₂).freq g.2)
-  nonneg g := by
-    have h1 : 0 ≤ (1 - r) * P.prob g := mul_nonneg (by linarith) (P.nonneg g)
-    have h2 : 0 ≤ r * ((P.marginal₁).freq g.1 * (P.marginal₂).freq g.2) :=
-      mul_nonneg hr0 (mul_nonneg ((P.marginal₁).nonneg g.1) ((P.marginal₂).nonneg g.2))
-    linarith
-  total := by
-    rw [Finset.sum_add_distrib, ← Finset.mul_sum, ← Finset.mul_sum, P.total, Fintype.sum_prod_type,
-      ← Fintype.sum_mul_sum, (P.marginal₁).total, (P.marginal₂).total]
-    ring
+    recombination at rate `r ∈ [0, 1]` (biologically `r ∈ [0, 1/2]`, with `r = 1/2` for the
+    independent assortment of Mendel's second law): a haplotype is passed on intact with
+    probability `1 - r`, and otherwise its two alleles come from independent draws (Robbins 1918;
+    Geiringer 1944). `twoLocus_haplotypeNext` derives this from the gametes of genomes. -/
+noncomputable def recombinationNext (r : unitInterval) (P : TwoLocusFreq l₁ l₂) :
+    TwoLocusFreq l₁ l₂ :=
+  FreqDist.mix r P (P.marginal₁.prod P.marginal₂)
+
+/-- The frequency of a haplotype after recombination: `(1 - r) P(a, b) + r p₁(a) p₂(b)`. -/
+theorem recombinationNext_prob (r : unitInterval) (P : TwoLocusFreq l₁ l₂)
+    (g : Allele l₁ × Allele l₂) :
+    (P.recombinationNext r).prob g =
+      (1 - r) * P.prob g + r * (P.marginal₁.freq g.1 * P.marginal₂.freq g.2) := rfl
 
 /-- Recombination under random mating preserves marginal allele frequencies at locus `l₁`. -/
-@[simp] theorem recombinationNext_marginal₁ (r : ℝ) (hr0 : 0 ≤ r) (hr1 : r ≤ 1)
-    (P : TwoLocusFreq l₁ l₂) :
-    (P.recombinationNext r hr0 hr1).marginal₁ = P.marginal₁ := by
-  ext a
-  simp only [marginal₁, recombinationNext, Finset.sum_add_distrib, ← Finset.mul_sum,
-    (P.marginal₂).total, mul_one]
+@[simp] theorem recombinationNext_marginal₁ (r : unitInterval) (P : TwoLocusFreq l₁ l₂) :
+    (P.recombinationNext r).marginal₁ = P.marginal₁ := by
+  refine FreqDist.ext_expect fun v => ?_
+  rw [expect_marginal₁, recombinationNext, FreqDist.expect_mix, FreqDist.expect_prod_fst,
+    ← expect_marginal₁]
   ring
 
 /-- Recombination under random mating preserves marginal allele frequencies at locus `l₂`. -/
-@[simp] theorem recombinationNext_marginal₂ (r : ℝ) (hr0 : 0 ≤ r) (hr1 : r ≤ 1)
-    (P : TwoLocusFreq l₁ l₂) :
-    (P.recombinationNext r hr0 hr1).marginal₂ = P.marginal₂ := by
-  ext b
-  simp only [marginal₂, recombinationNext, Finset.sum_add_distrib, ← Finset.mul_sum,
-    ← Finset.sum_mul, (P.marginal₁).total, one_mul]
+@[simp] theorem recombinationNext_marginal₂ (r : unitInterval) (P : TwoLocusFreq l₁ l₂) :
+    (P.recombinationNext r).marginal₂ = P.marginal₂ := by
+  refine FreqDist.ext_expect fun v => ?_
+  rw [expect_marginal₂, recombinationNext, FreqDist.expect_mix, FreqDist.expect_prod_snd,
+    ← expect_marginal₂]
   ring
 
-/-- Robbins (1918) and Geiringer (1944): one generation of random mating with recombination rate `r`
-    multiplies linkage disequilibrium by `1 - r`, i.e., `D' = (1 - r) D`. -/
-theorem linkageDiseq_recombinationNext (r : ℝ) (hr0 : 0 ≤ r) (hr1 : r ≤ 1)
-    (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
-    (P.recombinationNext r hr0 hr1).linkageDiseq a b = (1 - r) * P.linkageDiseq a b := by
-  unfold linkageDiseq
-  rw [recombinationNext_marginal₁, recombinationNext_marginal₂]
-  simp only [recombinationNext]
+/-- Robbins (1918) and Geiringer (1944): one generation of random mating with recombination rate
+    `r` multiplies linkage disequilibrium by `1 - r`, i.e., `D' = (1 - r) D`. -/
+theorem linkageDiseq_recombinationNext (r : unitInterval) (P : TwoLocusFreq l₁ l₂)
+    (a : Allele l₁) (b : Allele l₂) :
+    (P.recombinationNext r).linkageDiseq a b = (1 - r) * P.linkageDiseq a b := by
+  rw [linkageDiseq, recombinationNext_marginal₁, recombinationNext_marginal₂,
+    recombinationNext_prob, linkageDiseq]
   ring
 
 /-- After `t` generations of random mating with recombination rate `r`, linkage disequilibrium
     decays geometrically: `D_t = (1 - r)^t D_0`. -/
-theorem linkageDiseq_recombinationIter (r : ℝ) (hr0 : 0 ≤ r) (hr1 : r ≤ 1)
-    (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
-    ∀ t : ℕ, ((recombinationNext r hr0 hr1)^[t] P).linkageDiseq a b =
+theorem linkageDiseq_recombinationIter (r : unitInterval) (P : TwoLocusFreq l₁ l₂)
+    (a : Allele l₁) (b : Allele l₂) :
+    ∀ t : ℕ, ((recombinationNext r)^[t] P).linkageDiseq a b =
       (1 - r) ^ t * P.linkageDiseq a b
   | 0 => by simp
   | t + 1 => by
     rw [Function.iterate_succ_apply', linkageDiseq_recombinationNext,
-      linkageDiseq_recombinationIter r hr0 hr1 P a b t, pow_succ']
+      linkageDiseq_recombinationIter r P a b t, pow_succ']
     ring
+
+/-- **Linkage disequilibrium vanishes in the limit.** With a positive recombination rate, every
+    linkage disequilibrium tends to `0` under random mating, whatever its initial value. -/
+theorem tendsto_linkageDiseq_recombinationIter {r : unitInterval} (hr : 0 < (r : ℝ))
+    (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
+    Filter.Tendsto (fun t : ℕ => ((recombinationNext r)^[t] P).linkageDiseq a b) Filter.atTop
+      (nhds 0) := by
+  simp_rw [linkageDiseq_recombinationIter]
+  have h := (tendsto_pow_atTop_nhds_zero_of_lt_one
+    (by linarith [unitInterval.le_one r] : (0 : ℝ) ≤ 1 - r) (by linarith)).mul_const
+    (P.linkageDiseq a b)
+  simpa using h
+
+/-- Recombination keeps linkage equilibrium. -/
+theorem InLinkageEquilibrium.recombinationNext {P : TwoLocusFreq l₁ l₂}
+    (h : P.InLinkageEquilibrium) (r : unitInterval) :
+    (P.recombinationNext r).InLinkageEquilibrium := fun a b => by
+  rw [linkageDiseq_recombinationNext, h a b, mul_zero]
+
+/-- Independent assortment: the recombination rate `1/2` of unlinked loci. -/
+noncomputable def independentAssortment : unitInterval :=
+  ⟨1 / 2, by norm_num, by norm_num⟩
 
 /-- Mendel's second law (independent assortment, `r = 1/2`): linkage disequilibrium halves each
     generation (`D' = D / 2`) rather than vanishing in one generation. -/
-theorem linkageDiseq_independentAssortment (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
-    (P.recombinationNext (1 / 2) (by norm_num) (by norm_num)).linkageDiseq a b =
-      P.linkageDiseq a b / 2 := by
+theorem linkageDiseq_independentAssortment (P : TwoLocusFreq l₁ l₂) (a : Allele l₁)
+    (b : Allele l₂) :
+    (P.recombinationNext independentAssortment).linkageDiseq a b = P.linkageDiseq a b / 2 := by
   rw [linkageDiseq_recombinationNext]
+  simp only [independentAssortment]
   ring
 
 /-- Unlike single-locus Hardy–Weinberg, two-locus linkage disequilibrium does not vanish in one
     generation whenever `D ≠ 0` and `r < 1` (including Mendel's second law `r = 1/2`). -/
-theorem linkageDiseq_not_one_gen {r : ℝ} (hr0 : 0 ≤ r) (hr1 : r < 1)
+theorem linkageDiseq_not_one_gen {r : unitInterval} (hr1 : (r : ℝ) < 1)
     {P : TwoLocusFreq l₁ l₂} {a : Allele l₁} {b : Allele l₂}
     (hD : P.linkageDiseq a b ≠ 0) :
-    (P.recombinationNext r hr0 hr1.le).linkageDiseq a b ≠ 0 := by
+    (P.recombinationNext r).linkageDiseq a b ≠ 0 := by
   rw [linkageDiseq_recombinationNext]
   exact mul_ne_zero (sub_ne_zero.mpr hr1.ne') hD
 
 /-! ## Bridge to quantitative genetics: diploid dosage covariance equals `2 D` -/
 
-/-- Under random union of two-locus haplotypes `P`, the covariance of diploid allelic dosages
-    `x₁ = dose a` and `x₂ = dose b` equals `2 D(a, b)` (linking gametic linkage disequilibrium
-    directly to the cross-locus variance term in `Var_generalMultiBreedingValue`; Bulmer 1971). -/
+/-- The dose of allele `a`, at the first locus, in the zygote made of two haplotypes. -/
+def doseFst (a : Allele l₁) (hh : (Allele l₁ × Allele l₂) × (Allele l₁ × Allele l₂)) : ℝ :=
+  (DiploidGenotype.dose a (DiploidGenotype.mk hh.1.1 hh.2.1) : ℝ)
+
+/-- The dose of allele `b`, at the second locus, in the zygote made of two haplotypes. -/
+def doseSnd (b : Allele l₂) (hh : (Allele l₁ × Allele l₂) × (Allele l₁ × Allele l₂)) : ℝ :=
+  (DiploidGenotype.dose b (DiploidGenotype.mk hh.1.2 hh.2.2) : ℝ)
+
+/-- **Dosages covary by twice the linkage disequilibrium.** Among zygotes formed by random union
+    of the two-locus haplotypes `P` (two independent draws, `P.prod P`), the covariance of the
+    diploid dosages of allele `a` at the first locus and allele `b` at the second is
+    `2 D(a, b)`: gametic linkage disequilibrium is the cross-locus term of the additive variance
+    (`Var_linearFit`; Bulmer 1971). -/
 theorem cov_dosages_twoLocusRandomUnion (P : TwoLocusFreq l₁ l₂) (a : Allele l₁) (b : Allele l₂) :
-    let d₁ : (Allele l₁ × Allele l₂) × (Allele l₁ × Allele l₂) → ℝ :=
-      fun hh => (DiploidGenotype.dose a (DiploidGenotype.mk hh.1.1 hh.2.1) : ℝ)
-    let d₂ : (Allele l₁ × Allele l₂) × (Allele l₁ × Allele l₂) → ℝ :=
-      fun hh => (DiploidGenotype.dose b (DiploidGenotype.mk hh.1.2 hh.2.2) : ℝ)
-    let Ex₁ : ℝ := ∑ hh, d₁ hh * (P.prob hh.1 * P.prob hh.2)
-    let Ex₂ : ℝ := ∑ hh, d₂ hh * (P.prob hh.1 * P.prob hh.2)
-    (∑ hh, d₁ hh * d₂ hh * (P.prob hh.1 * P.prob hh.2)) - Ex₁ * Ex₂ =
-      2 * P.linkageDiseq a b := by
-  intro d₁ d₂ Ex₁ Ex₂
-  have hind₁ : ∀ x : Allele l₁ × Allele l₂,
-      (∑ y : Allele l₁ × Allele l₂, (if x.1 = a then (1 : ℝ) else 0) * (P.prob x * P.prob y)) =
-        if x.1 = a then P.prob x else 0 := fun x => by
-    by_cases h : x.1 = a
-    · simp only [h, ↓reduceIte, one_mul, ← Finset.mul_sum, P.total, mul_one]
-    · simp [h]
-  have hsum_a : (∑ x : Allele l₁ × Allele l₂, if x.1 = a then P.prob x else 0) =
-      (P.marginal₁).freq a := by
-    rw [Fintype.sum_prod_type]
-    have hx : ∀ u : Allele l₁, (∑ v : Allele l₂, if u = a then P.prob (u, v) else 0) =
-        if u = a then (P.marginal₁).freq u else 0 := fun u => by
-      by_cases h : u = a <;> simp [h, marginal₁]
-    simp_rw [hx, Fintype.sum_ite_eq']
-  have hsum_b : (∑ x : Allele l₁ × Allele l₂, if x.2 = b then P.prob x else 0) =
-      (P.marginal₂).freq b := by
-    rw [Fintype.sum_prod_type, Finset.sum_comm]
-    have hy : ∀ v : Allele l₂, (∑ u : Allele l₁, if v = b then P.prob (u, v) else 0) =
-        if v = b then (P.marginal₂).freq v else 0 := fun v => by
-      by_cases h : v = b <;> simp [h, marginal₂]
-    simp_rw [hy, Fintype.sum_ite_eq']
-  have hsum_ab : (∑ x : Allele l₁ × Allele l₂,
-      (if x.1 = a then (1 : ℝ) else 0) * (if x.2 = b then (1 : ℝ) else 0) * P.prob x) =
-      P.prob (a, b) := by
-    have hite : ∀ x : Allele l₁ × Allele l₂,
-        (if x.1 = a then (1 : ℝ) else 0) * (if x.2 = b then (1 : ℝ) else 0) * P.prob x =
-          if x = (a, b) then P.prob x else 0 := fun ⟨u, v⟩ => by
-      by_cases hu : u = a <;> by_cases hv : v = b <;> simp [hu, hv]
-    simp_rw [hite, Fintype.sum_ite_eq']
-  have hEx₁ : Ex₁ = 2 * (P.marginal₁).freq a := by
-    unfold Ex₁ d₁
-    rw [Fintype.sum_prod_type]
-    simp_rw [DiploidGenotype.dose_mk, Nat.cast_add, Nat.cast_ite, Nat.cast_one, Nat.cast_zero,
-      add_mul, Finset.sum_add_distrib]
-    have ht1 : (∑ x : Allele l₁ × Allele l₂, ∑ y : Allele l₁ × Allele l₂,
-        (if x.1 = a then (1 : ℝ) else 0) * (P.prob x * P.prob y)) = (P.marginal₁).freq a := by
-      simp_rw [hind₁]; exact hsum_a
-    have ht2 : (∑ x : Allele l₁ × Allele l₂, ∑ y : Allele l₁ × Allele l₂,
-        (if y.1 = a then (1 : ℝ) else 0) * (P.prob x * P.prob y)) = (P.marginal₁).freq a := by
-      rw [Finset.sum_comm]
-      have hsw : ∀ y x : Allele l₁ × Allele l₂,
-          (if y.1 = a then (1 : ℝ) else 0) * (P.prob x * P.prob y) =
-            (if y.1 = a then (1 : ℝ) else 0) * (P.prob y * P.prob x) := fun _ _ => by ring
-      simp_rw [hsw, hind₁]; exact hsum_a
-    rw [ht1, ht2]; ring
-  have hEx₂ : Ex₂ = 2 * (P.marginal₂).freq b := by
-    unfold Ex₂ d₂
-    rw [Fintype.sum_prod_type]
-    simp_rw [DiploidGenotype.dose_mk, Nat.cast_add, Nat.cast_ite, Nat.cast_one, Nat.cast_zero,
-      add_mul, Finset.sum_add_distrib]
-    have hind₂ : ∀ x : Allele l₁ × Allele l₂,
-        (∑ y : Allele l₁ × Allele l₂, (if x.2 = b then (1 : ℝ) else 0) * (P.prob x * P.prob y)) =
-          if x.2 = b then P.prob x else 0 := fun x => by
-      by_cases h : x.2 = b
-      · simp only [h, ↓reduceIte, one_mul, ← Finset.mul_sum, P.total, mul_one]
-      · simp [h]
-    have ht1 : (∑ x : Allele l₁ × Allele l₂, ∑ y : Allele l₁ × Allele l₂,
-        (if x.2 = b then (1 : ℝ) else 0) * (P.prob x * P.prob y)) = (P.marginal₂).freq b := by
-      simp_rw [hind₂]; exact hsum_b
-    have ht2 : (∑ x : Allele l₁ × Allele l₂, ∑ y : Allele l₁ × Allele l₂,
-        (if y.2 = b then (1 : ℝ) else 0) * (P.prob x * P.prob y)) = (P.marginal₂).freq b := by
-      rw [Finset.sum_comm]
-      have hsw : ∀ y x : Allele l₁ × Allele l₂,
-          (if y.2 = b then (1 : ℝ) else 0) * (P.prob x * P.prob y) =
-            (if y.2 = b then (1 : ℝ) else 0) * (P.prob y * P.prob x) := fun _ _ => by ring
-      simp_rw [hsw, hind₂]; exact hsum_b
-    rw [ht1, ht2]; ring
-  have hProd : (∑ hh, d₁ hh * d₂ hh * (P.prob hh.1 * P.prob hh.2)) =
-      2 * P.prob (a, b) + 2 * ((P.marginal₁).freq a * (P.marginal₂).freq b) := by
-    unfold d₁ d₂
-    rw [Fintype.sum_prod_type]
-    have hexp : ∀ x y : Allele l₁ × Allele l₂,
-        (DiploidGenotype.dose a (DiploidGenotype.mk x.1 y.1) : ℝ) *
-          (DiploidGenotype.dose b (DiploidGenotype.mk x.2 y.2) : ℝ) * (P.prob x * P.prob y) =
-        ((if x.1 = a then (1 : ℝ) else 0) * (if x.2 = b then (1 : ℝ) else 0) * P.prob x) * P.prob y +
-        ((if x.1 = a then P.prob x else 0) * (if y.2 = b then P.prob y else 0)) +
-        ((if y.1 = a then P.prob y else 0) * (if x.2 = b then P.prob x else 0)) +
-        P.prob x * ((if y.1 = a then (1 : ℝ) else 0) * (if y.2 = b then (1 : ℝ) else 0) * P.prob y) := by
-      intro x y
-      simp only [DiploidGenotype.dose_mk, Nat.cast_add, Nat.cast_ite, Nat.cast_one, Nat.cast_zero]
-      by_cases hxa : x.1 = a <;> by_cases hya : y.1 = a <;>
-        by_cases hxb : x.2 = b <;> by_cases hyb : y.2 = b <;>
-        simp [hxa, hya, hxb, hyb] <;> ring
-    simp_rw [hexp, Finset.sum_add_distrib, ← Finset.mul_sum, ← Finset.sum_mul,
-      P.total, mul_one, one_mul, hsum_ab, hsum_a, hsum_b]
-    rw [← Finset.mul_sum, hsum_b]
-    ring
-  rw [hProd, hEx₁, hEx₂]
-  unfold linkageDiseq
+    (P.prod P).cov (doseFst a) (doseSnd b) = 2 * P.linkageDiseq a b := by
+  have hf : doseFst (l₂ := l₂) a =
+      fun x => (if x.1.1 = a then (1 : ℝ) else 0) + if x.2.1 = a then 1 else 0 := by
+    funext x; simp [doseFst, DiploidGenotype.dose_mk]
+  have hg : doseSnd (l₁ := l₁) b =
+      fun x => (if x.1.2 = b then (1 : ℝ) else 0) + if x.2.2 = b then 1 else 0 := by
+    funext x; simp [doseSnd, DiploidGenotype.dose_mk]
+  rw [hf, hg, P.cov_prod_add P (fun h => if h.1 = a then 1 else 0)
+    (fun h => if h.2 = b then 1 else 0) (fun h => if h.1 = a then 1 else 0)
+    fun h => if h.2 = b then 1 else 0, ← linkageDiseq_eq_cov]
   ring
 
 end TwoLocusFreq
+
+/-! ## Genomes with any number of loci -/
+
+section Genomes
+
+variable {L : Loci}
+
+/-- One generation of random mating: two haplotypes drawn from the pool `P` make a genome, whose
+    gametes recombine by `R`. -/
+noncomputable def haplotypeNext (R : Recombination L) (P : FreqDist (Haplotype L)) :
+    FreqDist (Haplotype L) :=
+  (P.prod P).pool fun h => (DiploidGenotype.MultiLocus.ofHaplotypes h.1 h.2).gametes R
+
+/-- The haplotype frequencies at two of the loci of the genome. -/
+def twoLocus (P : FreqDist (Haplotype L)) (l₁ l₂ : {x // x ∈ L}) :
+    TwoLocusFreq l₁.val l₂.val :=
+  P.map fun h => (h l₁, h l₂)
+
+/-- **Recombination at two loci, from the gametes of whole genomes.** After a generation of random
+    mating, the haplotype frequencies at two loci are those of recombination at the rate at which
+    the gametes separate the two loci, whatever the other loci and their linkage. -/
+theorem twoLocus_haplotypeNext (R : Recombination L) (P : FreqDist (Haplotype L))
+    (l₁ l₂ : {x // x ∈ L}) :
+    twoLocus (haplotypeNext R P) l₁ l₂ =
+      (twoLocus P l₁ l₂).recombinationNext (R.rateI l₁ l₂) := by
+  refine FreqDist.ext_expect fun x => ?_
+  have hpat : ∀ h₁ h₂ : Haplotype L, (R.pattern.expect fun r =>
+      x (Haplotype.recombine r h₁ h₂ l₁, Haplotype.recombine r h₁ h₂ l₂)) =
+        (1 - R.rate l₁ l₂) * ((x (h₁ l₁, h₁ l₂) + x (h₂ l₁, h₂ l₂)) / 2) +
+          R.rate l₁ l₂ * ((x (h₁ l₁, h₂ l₂) + x (h₂ l₁, h₁ l₂)) / 2) := fun h₁ h₂ => by
+    have h := R.expect_pair l₁ l₂ fun b₁ b₂ =>
+      x (if b₁ then h₁ l₁ else h₂ l₁, if b₂ then h₁ l₂ else h₂ l₂)
+    simpa [Haplotype.recombine] using h
+  have hswap : (P.expect fun h₁ => P.expect fun h₂ => x (h₂ l₁, h₁ l₂)) =
+      P.expect fun h₁ => P.expect fun h₂ => x (h₁ l₁, h₂ l₂) := P.expect_comm P _
+  simp only [twoLocus, haplotypeNext, FreqDist.expect_map, FreqDist.expect_pool,
+    FreqDist.expect_prod, DiploidGenotype.MultiLocus.expect_gametes, hpat,
+    TwoLocusFreq.recombinationNext, FreqDist.expect_mix, TwoLocusFreq.expect_marginal₁,
+    TwoLocusFreq.expect_marginal₂, FreqDist.expect_add, FreqDist.expect_const_mul,
+    FreqDist.expect_div_const, FreqDist.expect_const, hswap, Recombination.rateI]
+  ring
+
+/-- **Every linkage disequilibrium of the genome decays at its own rate.** After `t` generations of
+    random mating, the linkage disequilibrium between two loci is `(1 - r)^t D_0`, where `r` is
+    the recombination rate between them. -/
+theorem linkageDiseq_haplotypeIter (R : Recombination L) (P : FreqDist (Haplotype L))
+    (l₁ l₂ : {x // x ∈ L}) (a : Allele l₁.val) (b : Allele l₂.val) (t : ℕ) :
+    (twoLocus ((haplotypeNext R)^[t] P) l₁ l₂).linkageDiseq a b =
+      (1 - R.rate l₁ l₂) ^ t * (twoLocus P l₁ l₂).linkageDiseq a b := by
+  induction t with
+  | zero => simp
+  | succ t ih =>
+    rw [Function.iterate_succ_apply', twoLocus_haplotypeNext,
+      TwoLocusFreq.linkageDiseq_recombinationNext, ih, pow_succ']
+    simp only [Recombination.rateI]
+    ring
+
+/-- Under independent assortment, the linkage disequilibrium between two different loci halves at
+    every generation. -/
+theorem linkageDiseq_haplotypeNext_free (P : FreqDist (Haplotype L)) {l₁ l₂ : {x // x ∈ L}}
+    (h : l₁ ≠ l₂) (a : Allele l₁.val) (b : Allele l₂.val) :
+    (twoLocus (haplotypeNext (Recombination.free L) P) l₁ l₂).linkageDiseq a b =
+      (twoLocus P l₁ l₂).linkageDiseq a b / 2 := by
+  have := linkageDiseq_haplotypeIter (Recombination.free L) P l₁ l₂ a b 1
+  rw [Function.iterate_one, Recombination.rate_free h] at this
+  rw [this]
+  ring
+
+end Genomes

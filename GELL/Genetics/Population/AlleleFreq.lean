@@ -10,44 +10,29 @@ public import GELL.Mathematics.Frequencies
 
 /-!
 # Allele frequencies
+
+The allele frequencies of a population, or of its gamete pool, at a locus: a finite distribution
+(`FreqDist`) over the alleles of the locus. Everything proved for finite distributions applies:
+expectations, variances, pooling over demes. A locus is polymorphic when an allele segregates
+(`AlleleFreq.IsPolymorphic`), which needs at least two alleles
+(`AlleleFreq.hasMultipleAlleles_of_isPolymorphic`).
 -/
 
 variable {l : Locus}
 
 /-- An allele-frequency distribution at a locus, such as the allele frequencies of a
-    population or of its gamete pool. -/
-structure AlleleFreq (l : Locus) where
-  /-- The frequency of each allele. -/
-  freq : Allele l → ℝ
-  /-- Frequencies are not negative. -/
-  nonneg : ∀ a, 0 ≤ freq a
-  /-- The allelic series accounts for the whole pool. -/
-  total : ∑ a, freq a = 1
-
-attribute [ext] AlleleFreq
+    population or of its gamete pool: a finite distribution over the alleles. -/
+abbrev AlleleFreq (l : Locus) := FreqDist (Allele l)
 
 namespace AlleleFreq
 
-/-- No allele is more common than the entire pool. -/
-theorem le_one (p : AlleleFreq l) (a : Allele l) : p.freq a ≤ 1 :=
-  p.total ▸ Finset.single_le_sum (fun b _ => p.nonneg b) (Finset.mem_univ a)
-
-/-- View allele frequencies as a finite probability distribution `FreqDist`. -/
-def toFreqDist (p : AlleleFreq l) : FreqDist (Allele l) :=
-  ⟨p.freq, p.nonneg, p.total⟩
-
-/-- Build allele frequencies from a `FreqDist`. -/
-def ofFreqDist (d : FreqDist (Allele l)) : AlleleFreq l :=
-  ⟨d.prob, d.nonneg, d.total⟩
-
-@[simp] theorem toFreqDist_prob (p : AlleleFreq l) : p.toFreqDist.prob = p.freq := rfl
-@[simp] theorem ofFreqDist_freq (d : FreqDist (Allele l)) : (ofFreqDist d).freq = d.prob := rfl
+/-- The frequency of each allele. -/
+abbrev freq (p : AlleleFreq l) : Allele l → ℝ := p.prob
 
 /-- Every allele-frequency distribution has at least one allele at strictly positive
     frequency. -/
-theorem exists_pos (p : AlleleFreq l) : ∃ a, 0 < p.freq a := by
-  by_contra! h -- Proof by contradiction.
-  linarith [p.total, Finset.sum_nonpos (s := .univ) fun a _ => h a]
+theorem exists_pos (p : AlleleFreq l) : ∃ a, 0 < p.freq a :=
+  FreqDist.exists_pos p
 
 /-- At least one allele is segregating in the population (`0 < p_a < 1`). -/
 def IsPolymorphic (p : AlleleFreq l) : Prop :=
@@ -79,4 +64,15 @@ theorem hasMultipleAlleles_of_isPolymorphic {p : AlleleFreq l} (hp : p.IsPolymor
   rw [huniv, Finset.sum_singleton] at ht
   linarith
 
+/-- At a locus with a single allele, no population is polymorphic. -/
+theorem not_isPolymorphic_of_hasSingleAllele (h : l.HasSingleAllele) (p : AlleleFreq l) :
+    ¬ p.IsPolymorphic := fun hp =>
+  (l.hasSingleAllele_iff_not_hasMultipleAlleles.mp h) (hasMultipleAlleles_of_isPolymorphic hp)
+
 end AlleleFreq
+
+/-- At a biallelic locus, the two allele frequencies sum to one. -/
+theorem BiallelicLocus.freq_add_eq_one (b : BiallelicLocus) (p : AlleleFreq b.locus) :
+    p.freq b.allele₁ + p.freq b.allele₂ = 1 := by
+  have h := p.total
+  rwa [b.sum_alleles] at h

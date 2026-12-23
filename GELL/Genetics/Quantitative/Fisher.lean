@@ -1,6 +1,5 @@
 module
 
-public import GELL.Genetics.Quantitative.PriceTheorem
 public import GELL.Genetics.Quantitative.Robertson
 
 @[expose] public section
@@ -18,7 +17,7 @@ theorem applied to fitness itself (Fisher 1930; Queller 2017).
 * Queller, D. C. (2017). Fundamental theorems of evolution. *Am. Nat.* 189, 345–353.
 -/
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
+variable {ι : Type*} [Fintype ι]
 
 /-- Fisher's fundamental theorem: `(1 / E[w]) * Var[breedingValue x w]`. -/
 noncomputable def fishersFundamentalTheorem (w x : ι → ℝ) : ℝ :=
@@ -31,7 +30,6 @@ theorem fishersFundamentalTheorem_derivation (w x : ι → ℝ) :
   unfold robertsonTheorem fishersFundamentalTheorem
   rw [Cov_self_breedingValue]
 
-omit [Nonempty ι] [DiscreteMeasurableSpace ι] in
 /-- For `0 ≤ E[w]`, the selection component of fitness change is non-negative (biologically
     `0 < E[w]`; at `E[w] = 0` this reduces to `0 ≤ 0` via Lean's `1 / 0 = 0`). -/
 theorem fishersFundamentalTheorem_nonneg {w x : ι → ℝ} (hw : 0 ≤ 𝔼[w]) :
@@ -55,25 +53,26 @@ section MultiPredictor
 
 variable {κ : Type*} [Fintype κ]
 
-/-- Fisher's fundamental theorem for a multiple-regression breeding value in fitness
-    (summing additive genetic variance over arbitrary loci/alleles, including under LD). -/
-noncomputable def fishersFundamentalTheorem_multi (w : ι → ℝ) (x : κ → ι → ℝ)
-    (β : κ → ℝ) : ℝ :=
-  (1 / 𝔼[w]) * Var[generalMultiBreedingValue x w β]
+/-- Fisher's fundamental theorem with the breeding value in fitness on several predictors: the
+    additive genetic variance over any loci and alleles, in linkage disequilibrium or not. -/
+noncomputable def fishersFundamentalTheoremMulti (w : ι → ℝ) (x : κ → ι → ℝ) : ℝ :=
+  (1 / 𝔼[w]) * Var[jointBreedingValue x w]
 
-/-- Derivation of multi-predictor Fisher's fundamental theorem from `robertsonTheorem_multi`
-    under the normal equations `IsNormalEquations x w β`. -/
-theorem fishersFundamentalTheorem_multi_derivation (w : ι → ℝ) (x : κ → ι → ℝ) (β : κ → ℝ)
-    (hnorm : IsNormalEquations x w β) :
-    robertsonTheorem_multi w x w β = fishersFundamentalTheorem_multi w x β := by
-  unfold robertsonTheorem_multi fishersFundamentalTheorem_multi
-  rw [Cov_self_generalMultiBreedingValue hnorm]
+/-- Derivation of multi-predictor Fisher's fundamental theorem from `robertsonTheoremMulti`. -/
+theorem fishersFundamentalTheoremMulti_derivation (w : ι → ℝ) (x : κ → ι → ℝ) :
+    robertsonTheoremMulti w x w = fishersFundamentalTheoremMulti w x := by
+  rw [robertsonTheoremMulti, fishersFundamentalTheoremMulti, Cov_self_jointBreedingValue]
 
-omit [Nonempty ι] [DiscreteMeasurableSpace ι] in
 /-- For `0 ≤ E[w]`, multi-predictor selective fitness change is non-negative. -/
-theorem fishersFundamentalTheorem_multi_nonneg {w : ι → ℝ} {x : κ → ι → ℝ} {β : κ → ℝ}
-    (hw : 0 ≤ 𝔼[w]) :
-    0 ≤ fishersFundamentalTheorem_multi w x β :=
+theorem fishersFundamentalTheoremMulti_nonneg {w : ι → ℝ} {x : κ → ι → ℝ} (hw : 0 ≤ 𝔼[w]) :
+    0 ≤ fishersFundamentalTheoremMulti w x :=
   mul_nonneg (one_div_nonneg.mpr hw) (Var_nonneg _)
+
+/-- Fisher's fundamental theorem on one predictor is the multi-predictor theorem on a family with
+    that single predictor. -/
+theorem fishersFundamentalTheorem_eq_fishersFundamentalTheoremMulti (w x : ι → ℝ) :
+    fishersFundamentalTheorem w x = fishersFundamentalTheoremMulti w (fun _ : Unit => x) := by
+  rw [fishersFundamentalTheorem, fishersFundamentalTheoremMulti,
+    breedingValue_eq_jointBreedingValue]
 
 end MultiPredictor

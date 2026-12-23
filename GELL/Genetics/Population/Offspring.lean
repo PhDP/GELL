@@ -1,6 +1,6 @@
 module
 
-public import GELL.Genetics.Quantitative.MendelianTransmission
+public import GELL.Genetics.Population.GeneSelection
 
 @[expose] public section
 
@@ -10,10 +10,14 @@ public import GELL.Genetics.Quantitative.MendelianTransmission
 From the fitness of parents to the genomes of their offspring, whatever determines that fitness.
 An offspring's genome is one gamete from each parent (Mendel 1866).
 
-**Expected offspring.** When the gametes of the parents, in proportion to their fitness, unite at
-random, offspring genotypes are in Hardy–Weinberg proportions at the allele frequencies of the
-gamete pool (`offspringGenotypeFreq_eq_hardyWeinberg`), which differ from the parents' by
-`Cov[W, p]/W̄` (`gameteFreq_sub_alleleFrequency`).
+**Expected offspring.** Each individual contributes a share of the gametes of the next generation
+through its male function and a share through its female function: the two are the same shares for
+hermaphrodites that give as much through both, and concern different individuals with separate
+sexes. When the gametes unite at random, offspring genotypes are those of random union between
+the two pools of gametes (`offspringGenotypeFreq_eq_twoSexZygotes`), in Hardy–Weinberg
+proportions when the pools are the same (`offspringGenotypeFreq_eq_hardyWeinberg`). When the
+shares are proportional to fitness, a gamete pool differs from the parents by `Cov[W, p]/W̄`
+(`gametePool_freq_sub`).
 
 **Realized broods.** A brood gives each offspring two parents and one gamete from each, whatever
 the recombination (`Brood`). The realized change in allele frequency is gene selection on realized
@@ -29,103 +33,72 @@ sampling (`alleleFrequency_offspring_sub`).
 
 section Offspring
 
-variable {ι : Type*} [Fintype ι] [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι]
-  {l : Locus}
+variable {ι : Type*} [Fintype ι] {l : Locus}
 
-/-- Frequency of allele `a` among the gametes transmitted by parents with genotypes `g` and fitness
-    `W`, under fair segregation: `∑ Wᵢ (doseᵢ / 2) / ∑ Wᵢ`. -/
-noncomputable def gameteFreq (W : ι → ℝ) (g : ι → DiploidGenotype l) (a : Allele l) : ℝ :=
-  (∑ i, W i * diploidAlleleShare a (g i)) / ∑ i, W i
+/-- The pool of gametes of parents with genotypes `g`, each of which contributes a share `c i` of
+    them, under fair segregation. -/
+noncomputable def gametePool (c : FreqDist ι) (g : ι → DiploidGenotype l) : AlleleFreq l :=
+  c.pool fun i => (g i).gametes
 
-/-- Expected offspring genotype frequencies when gametes unite at random, each parent contributing
-    gametes in proportion to its fitness (Mendel's first law, `mendelianSegregation`). -/
-noncomputable def offspringGenotypeFreq (W : ι → ℝ) (g : ι → DiploidGenotype l)
-    (γ : DiploidGenotype l) : ℝ :=
-  ∑ i, ∑ j, W i / (∑ k, W k) * (W j / ∑ k, W k) * mendelianSegregation (g i) (g j) γ
+/-- An allele's frequency in the pool of gametes is its mean share in the parents, each counted by
+    its contribution. -/
+theorem gametePool_freq (c : FreqDist ι) (g : ι → DiploidGenotype l) (a : Allele l) :
+    (gametePool c g).freq a = c.expect fun i => diploidAlleleShare a (g i) := by
+  have h := FreqDist.expect_pool c (fun i => (g i).gametes) fun x => if x = a then 1 else 0
+  simp only [FreqDist.expect_ite_eq] at h
+  exact h.trans (congrArg c.expect (funext fun i => (g i).gametes_freq a))
 
-/-- The parents' genotype distribution, weighted by fitness. -/
-noncomputable def fitnessWeightedGenotypes (W : ι → ℝ) (g : ι → DiploidGenotype l)
-    (γ : DiploidGenotype l) : ℝ :=
-  ∑ i, if g i = γ then W i / ∑ k, W k else 0
+/-- Expected offspring genotype frequencies when gametes unite at random, individual `i`
+    contributing a share `cm i` of the sperm and a share `cf i` of the eggs (Mendel's first law,
+    `mendelianSegregation`). -/
+noncomputable def offspringGenotypeFreq (cm cf : FreqDist ι) (g : ι → DiploidGenotype l) :
+    GenotypeFreq l :=
+  (cm.prod cf).pool fun p => mendelianSegregation (g p.1) (g p.2)
 
-omit [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι] in
-theorem sum_fitnessWeightedGenotypes_mul (W : ι → ℝ) (g : ι → DiploidGenotype l)
-    (F : DiploidGenotype l → ℝ) :
-    ∑ γ, fitnessWeightedGenotypes W g γ * F γ = ∑ i, W i / (∑ k, W k) * F (g i) := by
-  simp only [fitnessWeightedGenotypes, Finset.sum_mul, ite_mul, zero_mul]
-  rw [Finset.sum_comm]
-  simp
+/-- Pairs of parents that unite at random give the zygotes of a random union between their pools
+    of gametes. -/
+theorem offspringGenotypeFreq_eq_twoSexZygotes (cm cf : FreqDist ι) (g : ι → DiploidGenotype l) :
+    offspringGenotypeFreq cm cf g = twoSexZygotes (gametePool cm g) (gametePool cf g) := by
+  refine FreqDist.ext_expect fun x => ?_
+  simp only [offspringGenotypeFreq, gametePool, mendelianSegregation, FreqDist.expect_pool,
+    FreqDist.expect_prod, expect_twoSexZygotes]
+  exact congrArg cm.expect (funext fun i => FreqDist.expect_comm _ _ _)
 
-omit [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι] in
-theorem offspringGenotypeFreq_eq_randomMatingNext (W : ι → ℝ) (g : ι → DiploidGenotype l)
-    (γ : DiploidGenotype l) :
-    offspringGenotypeFreq W g γ = randomMatingNext (fitnessWeightedGenotypes W g) γ := by
-  unfold offspringGenotypeFreq randomMatingNext
-  simp_rw [mul_assoc, ← Finset.mul_sum, sum_fitnessWeightedGenotypes_mul]
+/-- One generation of the life cycle at a locus: when individuals contribute as much through both
+    sexual functions, offspring genotypes are in Hardy–Weinberg proportions at the allele
+    frequencies of the gamete pool. -/
+theorem offspringGenotypeFreq_eq_hardyWeinberg (c : FreqDist ι) (g : ι → DiploidGenotype l) :
+    offspringGenotypeFreq c c g = hardyWeinberg (gametePool c g) :=
+  offspringGenotypeFreq_eq_twoSexZygotes c c g
 
-omit [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι] in
-theorem fitnessWeightedGenotypes_nonneg {W : ι → ℝ} (hW : ∀ i, 0 ≤ W i)
-    (g : ι → DiploidGenotype l) (γ : DiploidGenotype l) : 0 ≤ fitnessWeightedGenotypes W g γ :=
-  Finset.sum_nonneg fun i _ => by
-    split_ifs
-    · exact div_nonneg (hW i) (Finset.sum_nonneg fun k _ => hW k)
-    · exact le_rfl
+/-- The allele frequencies of the offspring are midway between those of the sperm and of the
+    eggs. -/
+theorem alleleFreqOfDist_offspringGenotypeFreq (cm cf : FreqDist ι) (g : ι → DiploidGenotype l) :
+    alleleFreqOfDist (offspringGenotypeFreq cm cf g) =
+      FreqDist.midpoint (gametePool cm g) (gametePool cf g) := by
+  rw [offspringGenotypeFreq_eq_twoSexZygotes, alleleFreqOfDist_twoSexZygotes]
 
-omit [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι] in
-theorem sum_fitnessWeightedGenotypes {W : ι → ℝ} (hW : ∑ k, W k ≠ 0)
-    (g : ι → DiploidGenotype l) : ∑ γ, fitnessWeightedGenotypes W g γ = 1 := by
-  have h := sum_fitnessWeightedGenotypes_mul W g (fun _ => 1)
-  simp only [mul_one] at h
-  rw [h, ← Finset.sum_div, div_self hW]
-
-omit [Nonempty ι] [MeasurableSpace ι] [DiscreteMeasurableSpace ι] in
-/-- One generation of the life cycle at a locus: when the gametes of the parents, in proportion to
-    their fitness, unite at random, offspring genotypes are in Hardy–Weinberg proportions at the
-    allele frequencies of the gamete pool. -/
-theorem offspringGenotypeFreq_eq_hardyWeinberg {W : ι → ℝ} (hW0 : ∀ i, 0 ≤ W i)
-    (hW : ∑ k, W k ≠ 0) (g : ι → DiploidGenotype l) :
-    ∃ p : AlleleFreq l, (∀ a, p.freq a = gameteFreq W g a) ∧
-      ∀ γ, offspringGenotypeFreq W g γ = hardyWeinberg p γ := by
-  refine ⟨alleleFreqOfDist (fitnessWeightedGenotypes W g)
-    (fitnessWeightedGenotypes_nonneg hW0 g) (sum_fitnessWeightedGenotypes hW g),
-    fun a => ?_, fun γ => ?_⟩
-  · simp only [alleleFreqOfDist]
-    simp_rw [mul_comm _ (fitnessWeightedGenotypes W g _)]
-    rw [sum_fitnessWeightedGenotypes_mul, gameteFreq, Finset.sum_div]
-    refine Finset.sum_congr rfl fun i _ => ?_
-    simp only [diploidAlleleShare]
-    ring
-  · rw [offspringGenotypeFreq_eq_randomMatingNext, randomMatingNext_eq_hardyWeinberg]
-
-/-- Selection changes allele frequencies by `Cov[W, p]/W̄`: the gamete pool differs
-    from the parents by the diploid gene selection formula. -/
-theorem gameteFreq_sub_alleleFrequency {W : ι → ℝ} (hW : 𝔼[W] ≠ 0)
+/-- **Selection changes allele frequencies by `Cov[W, p]/W̄`**: when parents contribute gametes in
+    proportion to their fitness, the gamete pool differs from the parents by the diploid gene
+    selection formula. -/
+theorem gametePool_freq_sub [Nonempty ι] {W : ι → ℝ} (h0 : ∀ i, 0 ≤ W i) (hW : ∑ i, W i ≠ 0)
     (g : ι → DiploidGenotype l) (a : Allele l) :
-    gameteFreq W g a - diploidAlleleFrequency a g = diploidGeneSelection a g W := by
-  have hN : (Fintype.card ι : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr Fintype.card_ne_zero
-  have hs : ∑ i, W i * diploidAlleleShare a (g i) =
-      Fintype.card ι * 𝔼[fun i => W i * diploidAlleleShare a (g i)] := by
-    rw [𝔼_eq_sum, mul_div_cancel₀ _ hN]
-  have hw : ∑ i, W i = Fintype.card ι * 𝔼[W] := by
-    rw [𝔼_eq_sum, mul_div_cancel₀ _ hN]
-  unfold diploidGeneSelection
-  rw [← diploid_cov_eq_freq_mul_averageExcess, Cov_eq_sub]
-  unfold gameteFreq diploidAlleleFrequency
-  rw [hs, hw]
-  field_simp
+    (gametePool (FreqDist.normalize W h0 hW) g).freq a - (alleleFreqOfPop g).freq a =
+      diploidGeneSelection a g W := by
+  have hW' : 𝔼[W] ≠ 0 := by
+    rw [𝔼_eq_sum]
+    exact div_ne_zero hW (Nat.cast_ne_zero.mpr Fintype.card_ne_zero)
+  rw [gametePool_freq, expect_normalize_eq_selectedMean, selectedMean_eq hW',
+    selectionDifferential_diploidAlleleShare, alleleFreqOfPop_freq]
+  exact add_sub_cancel_left _ _
 
 end Offspring
 
 /-! ## Realized broods -/
 
-section Brood
+section RealizedBroods
 
 variable {L : Loci}
-
-/-- A haplotype `h` is a gamete of genome `g` when it carries, at every locus, one of the two
-    alleles `g` carries there, whatever the recombination. -/
-def IsGameteOf (h : Haplotype L) (g : DiploidGenotype.MultiLocus L) : Prop :=
-  ∀ l, ∃ b, g.at l = DiploidGenotype.mk (h l) b
 
 /-- The offspring `κ` of parents with genomes `g`: each offspring has two parents (the same one
     for selfing) and one gamete from each. -/
@@ -179,6 +152,8 @@ theorem sum_realizedFitness : ∑ i, b.realizedFitness i = Fintype.card κ := by
   rw [Finset.sum_comm]
   simp [Finset.sum_add_distrib]
 
+/-- The gametes that carry an allele, counted over the parents, are those counted over the
+    offspring. -/
 theorem sum_alleleGametesFrom (l : {x // x ∈ L}) (a : Allele l.val) :
     ∑ i, b.alleleGametesFrom l a i =
       ∑ k, ((if (b.gametes k).1 l = a then 1 else 0) +
@@ -188,18 +163,22 @@ theorem sum_alleleGametesFrom (l : {x // x ∈ L}) (a : Allele l.val) :
   simp [Finset.sum_add_distrib]
 
 omit [Fintype ι] in
+/-- A parent transmits an allele in at most all of its gametes. -/
 theorem alleleGametesFrom_le (l : {x // x ∈ L}) (a : Allele l.val) (i : ι) :
     b.alleleGametesFrom l a i ≤ b.gametesFrom i :=
   Finset.sum_le_sum fun k _ => by
     apply add_le_add <;> split_ifs <;> norm_num
 
 omit [Fintype ι] in
+/-- A count of gametes is never negative. -/
 theorem alleleGametesFrom_nonneg (l : {x // x ∈ L}) (a : Allele l.val) (i : ι) :
     0 ≤ b.alleleGametesFrom l a i :=
   Finset.sum_nonneg fun k _ => by
     apply add_nonneg <;> split_ifs <;> norm_num
 
 omit [Fintype ι] in
+/-- Realized fitness times the transmitted share is half the number of gametes that carry the
+    allele. -/
 theorem realizedFitness_mul_transmittedShare (l : {x // x ∈ L}) (a : Allele l.val) (i : ι) :
     b.realizedFitness i * b.transmittedShare l a i = b.alleleGametesFrom l a i / 2 := by
   unfold realizedFitness transmittedShare
@@ -209,16 +188,15 @@ theorem realizedFitness_mul_transmittedShare (l : {x // x ∈ L}) (a : Allele l.
     simp [h, h0]
   · field_simp
 
-variable [MeasurableSpace ι] [DiscreteMeasurableSpace ι] [MeasurableSpace κ]
-  [DiscreteMeasurableSpace κ] [Nonempty ι] [Nonempty κ]
+variable [Nonempty ι] [Nonempty κ]
 
 /-- The realized change in allele frequency from parents to offspring is gene selection on realized
     fitness plus the deviation from fair segregation, which captures both meiotic drive and
     Mendelian sampling: `Δp = Cov[W, p]/W̄ + 𝔼[W (s - p)]/W̄`, where `s` is the share of each
     parent's gametes that carry the allele (`diploidGeneSelection_gameteShare`). -/
 theorem alleleFrequency_offspring_sub (l : {x // x ∈ L}) (a : Allele l.val) :
-    diploidAlleleFrequency a (fun k => (b.genome k).at l) -
-        diploidAlleleFrequency a (fun i => (g i).at l) =
+    (alleleFreqOfPop fun k => (b.genome k).at l).freq a -
+        (alleleFreqOfPop fun i => (g i).at l).freq a =
       diploidGeneSelection a (fun i => (g i).at l) b.realizedFitness +
         (1 / 𝔼[b.realizedFitness]) * 𝔼[fun i => b.realizedFitness i *
           (b.transmittedShare l a i - diploidAlleleShare a ((g i).at l))] := by
@@ -232,10 +210,10 @@ theorem alleleFrequency_offspring_sub (l : {x // x ∈ L}) (a : Allele l.val) :
         (if (b.gametes k).2 l = a then 1 else 0))) / 2 / Fintype.card ι := by
     simp_rw [realizedFitness_mul_transmittedShare]
     rw [𝔼_eq_sum, ← Finset.sum_div, sum_alleleGametesFrom]
-  have hoff : diploidAlleleFrequency a (fun k => (b.genome k).at l) =
+  have hoff : (alleleFreqOfPop fun k => (b.genome k).at l).freq a =
       (∑ k, ((if (b.gametes k).1 l = a then (1 : ℝ) else 0) +
         (if (b.gametes k).2 l = a then 1 else 0))) / 2 / Fintype.card κ := by
-    simp only [diploidAlleleFrequency, diploidAlleleShare, genome_at, DiploidGenotype.dose_mk]
+    simp only [alleleFreqOfPop_freq, genome_at, DiploidGenotype.dose_mk]
     rw [𝔼_eq_sum, ← Finset.sum_div]
     push_cast
     rfl
@@ -249,11 +227,11 @@ theorem alleleFrequency_offspring_sub (l : {x // x ∈ L}) (a : Allele l.val) :
     ring
   unfold priceTheorem
   beta_reduce
-  rw [Cov_eq_sub, hsplit, hWs, hW, hoff]
-  unfold diploidAlleleFrequency
+  rw [Cov_eq_sub, hsplit, hWs, hW, hoff, alleleFreqOfPop_freq]
+  simp only [diploidAlleleShare]
   field_simp
   ring
 
 end Brood
 
-end Brood
+end RealizedBroods

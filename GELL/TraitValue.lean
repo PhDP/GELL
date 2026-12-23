@@ -25,22 +25,24 @@ expressed: its continuous liability is latent, a quantity of the model rather th
 * `threshold`: whether the trait is expressed (e.g. affected by a disease), which happens once a
   latent continuous liability reaches a threshold `θ` (Falconer 1965).
 * `continuous`: quantitative trait (e.g. height, mass, fitness).
-* `meristic`: discrete count (e.g. bristles, offspring).
-* `label`: free text. -/
+* `meristic`: discrete count (e.g. bristles, offspring). -/
 inductive TraitValue where
+  /-- A level among several, without an order. -/
   | categorical (level : String)
+  /-- Whether the trait is expressed. -/
   | threshold (affected : Bool)
+  /-- A measurement. -/
   | continuous (value : ℝ)
+  /-- A count. -/
   | meristic (count : ℕ)
-  | label (text : String)
 
 namespace TraitValue
 
 /-! ### Readers
 
 Each reader extracts a value only for its matching constructor and returns `none` otherwise.
-There is no total `TraitValue → ℝ`, so labels and categories cannot enter numerical formulas
-without an explicit coding. -/
+There is no total `TraitValue → ℝ`, so categories cannot enter numerical formulas without an
+explicit coding. -/
 
 /-- The value of a continuous trait. -/
 def continuous? : TraitValue → Option ℝ
@@ -62,21 +64,24 @@ def categorical? : TraitValue → Option String
   | .categorical l => some l
   | _ => none
 
-/-- The text of a label. -/
-def label? : TraitValue → Option String
-  | .label s => some s
-  | _ => none
-
+/-- A continuous trait is read as its value. -/
 @[simp] theorem continuous?_continuous (v : ℝ) : (continuous v).continuous? = some v := rfl
-@[simp] theorem meristic?_meristic (n : ℕ) : (meristic n).meristic? = some n := rfl
-@[simp] theorem affected?_threshold (b : Bool) : (threshold b).affected? = some b := rfl
-@[simp] theorem categorical?_categorical (l : String) : (categorical l).categorical? = some l := rfl
-@[simp] theorem label?_label (s : String) : (label s).label? = some s := rfl
 
+/-- A meristic trait is read as its count. -/
+@[simp] theorem meristic?_meristic (n : ℕ) : (meristic n).meristic? = some n := rfl
+
+/-- A threshold trait is read as whether it is expressed. -/
+@[simp] theorem affected?_threshold (b : Bool) : (threshold b).affected? = some b := rfl
+
+/-- A categorical trait is read as its level. -/
+@[simp] theorem categorical?_categorical (l : String) : (categorical l).categorical? = some l := rfl
+
+/-- Only a continuous trait is read as continuous. -/
 theorem eq_continuous_of_continuous? {t : TraitValue} {v : ℝ} (h : t.continuous? = some v) :
     t = .continuous v := by
   cases t <;> simp_all [continuous?]
 
+/-- Only a categorical trait is read as categorical. -/
 theorem eq_categorical_of_categorical? {t : TraitValue} {l : String} (h : t.categorical? = some l) :
     t = .categorical l := by
   cases t <;> simp_all [categorical?]
@@ -86,18 +91,23 @@ theorem eq_categorical_of_categorical? {t : TraitValue} {l : String} (h : t.cate
 /-- Indicator coding for a categorical level: `1` at `level`, `0` elsewhere. -/
 def dummy (level l : String) : ℝ := if l = level then 1 else 0
 
+/-- An indicator is never negative. -/
 theorem dummy_nonneg (level l : String) : 0 ≤ dummy level l := by
   unfold dummy; split <;> norm_num
 
+/-- An indicator is at most `1`. -/
 theorem dummy_le_one (level l : String) : dummy level l ≤ 1 := by
   unfold dummy; split <;> norm_num
 
+/-- The indicator is `1` at the coded level. -/
 @[simp] theorem dummy_self (level : String) : dummy level level = 1 := by
   simp [dummy]
 
+/-- The indicator is `0` at every other level. -/
 theorem dummy_ne {level l : String} (h : l ≠ level) : dummy level l = 0 := by
   simp [dummy, h]
 
+/-- An indicator is its own square. -/
 theorem dummy_sq (level l : String) : dummy level l ^ 2 = dummy level l := by
   unfold dummy; split <;> norm_num
 
@@ -105,18 +115,23 @@ theorem dummy_sq (level l : String) : dummy level l ^ 2 = dummy level l := by
     reaches `θ`, not expressed (`0`) below it. -/
 noncomputable def expressedAt (θ l : ℝ) : ℝ := if θ ≤ l then 1 else 0
 
+/-- Expression is never negative. -/
 theorem expressedAt_nonneg (θ l : ℝ) : 0 ≤ expressedAt θ l := by
   unfold expressedAt; split <;> norm_num
 
+/-- Expression is at most `1`. -/
 theorem expressedAt_le_one (θ l : ℝ) : expressedAt θ l ≤ 1 := by
   unfold expressedAt; split <;> norm_num
 
+/-- A liability that reaches the threshold is expressed. -/
 theorem expressedAt_eq_one_of_le {θ l : ℝ} (h : θ ≤ l) : expressedAt θ l = 1 :=
   ite_eq_left h
 
+/-- A liability below the threshold is not expressed. -/
 theorem expressedAt_eq_zero_of_lt {θ l : ℝ} (h : l < θ) : expressedAt θ l = 0 :=
   ite_eq_right (not_le.mpr h)
 
+/-- Expression never decreases with liability. -/
 theorem expressedAt_mono (θ : ℝ) : Monotone (expressedAt θ) := by
   intro x y hxy
   unfold expressedAt

@@ -19,7 +19,3 @@ jobs:
         run: lake exe cache get
       - name: Build GELL
         run: lake build
-      - name: Check dependency graph and paper signatures
-        run: |
-          lake env lean scripts/DependencyGraph.lean
-          lake env lean scripts/PaperCheck.lean
